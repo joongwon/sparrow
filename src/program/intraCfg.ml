@@ -169,6 +169,7 @@ let empty : Sparrow_cil.fundec -> t =
   }
 
 let get_pid : t -> string = fun g -> g.fd.svar.vname
+let get_fd : t -> Sparrow_cil.fundec = fun g -> g.fd
 let get_formals : t -> Sparrow_cil.varinfo list = fun g -> g.fd.sformals
 let get_scc_list : t -> node list list = fun g -> g.scc_list
 

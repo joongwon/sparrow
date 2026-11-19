@@ -66,6 +66,7 @@ and cmd = Cmd.t
 val init : Sparrow_cil.fundec -> Sparrow_cil.location -> t
 val generate_global_proc : Sparrow_cil.global list -> Sparrow_cil.fundec -> t
 val get_pid : t -> string
+val get_fd : t -> Sparrow_cil.fundec
 val get_formals : t -> Sparrow_cil.varinfo list
 val get_scc_list : t -> node list list
 val nodesof : t -> node list
