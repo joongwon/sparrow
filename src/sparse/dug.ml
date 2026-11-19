@@ -67,9 +67,7 @@ struct
   end)
 
   let table = W.create 4096
-
-  let intern set =
-    if P.is_empty set then set else W.merge table set
+  let intern set = if P.is_empty set then set else W.merge table set
 end
 
 module type S = sig
