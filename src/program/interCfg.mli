@@ -36,6 +36,7 @@ val start_node : node
 
 val init : Sparrow_cil.file -> t
 val cfgof : t -> pid -> IntraCfg.t
+val mem_cfg : pid -> t -> bool
 val argsof : t -> pid -> Sparrow_cil.varinfo list
 val cmdof : t -> Node.t -> IntraCfg.cmd
 val pidsof : t -> pid list

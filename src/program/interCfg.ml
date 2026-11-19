@@ -103,6 +103,8 @@ let cfgof : t -> pid -> IntraCfg.t =
     prerr_endline ("InterCfg.cfgof " ^ pid);
     raise Not_found
 
+let mem_cfg : pid -> t -> bool = fun pid g -> BatMap.mem pid g.cfgs
+
 let cmdof : t -> Node.t -> IntraCfg.cmd =
  fun g (pid, node) -> IntraCfg.find_cmd node (cfgof g pid)
 
