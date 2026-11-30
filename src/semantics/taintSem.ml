@@ -1,3 +1,5 @@
+open GoblintCil
+
 open Vocab
 open Cil
 open IntraCfg
@@ -63,7 +65,7 @@ let rec eval pid e itvmem mem =
     eval_bop b (eval pid e1 itvmem mem) (eval pid e2 itvmem mem) itv1 itv2
   | Cil.Question (_, e2, e3, _) -> (* pruning *)
     Val.join (eval pid e2 itvmem mem) (eval pid e3 itvmem mem)
-  | Cil.CastE (_, e) -> eval pid e itvmem mem
+  | Cil.CastE (_, _, e) -> eval pid e itvmem mem
 
 let eval_list pid exps itvmem mem =
   List.map (fun e -> eval pid e itvmem mem) exps

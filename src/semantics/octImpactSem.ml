@@ -1,3 +1,5 @@
+open GoblintCil
+
 (***********************************************************************)
 (*                                                                     *)
 (* Copyright (c) 2007-present.                                         *)
@@ -76,10 +78,11 @@ let rec set : update_mode -> Global.t -> ItvDom.Mem.t -> Proc.t -> PowOctLoc.t
                 PowOctLoc.fold2 AbsOct.weak_set_variable lv_set rv_set o)
         |> (fun o -> update mode global pid o mem)
       (* x = y + c *)
-    | BinOp (bop, Lval lval, Const (CInt64 (i, _, _)), _)
-    | BinOp (bop, Const (CInt64 (i, _, _)), Lval lval, _)
+    | BinOp (bop, Lval lval, Const (CInt (i, _, _)), _)
+    | BinOp (bop, Const (CInt (i, _, _)), Lval lval, _)
       (* heuristic: forget the relationship only if x = x + 1 *)
-      when (bop = PlusA && (Cil.i64_to_int i) = 1) || (bop = MinusA && (Cil.i64_to_int i) = -1) ->
+      when (bop = PlusA && Cilint.compare_cilint i Cilint.one_cilint = 0)
+           || (bop = MinusA && Cilint.compare_cilint i Cilint.mone_cilint = 0) ->
         ItvSem.eval_lv pid lval ptrmem
         |> PowOctLoc.of_locs
         |> (fun rv_set ->

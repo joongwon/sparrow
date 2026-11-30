@@ -1,3 +1,5 @@
+open GoblintCil
+
 (*
  *
  * Copyright (c) 2007, 
@@ -104,9 +106,9 @@ class copyBodyVisitor     (host: fundec)                (* The host of the
             (* Make a copy of the reference *)
             let sr' = ref (findStmt !sr.sid) in
             s.skind <- Goto (sr',l)
-        | Switch (e, body, cases, l) -> 
+        | Switch (e, body, cases, l, el) -> 
             s.skind <- Switch (e, body, 
-                               Util.list_map (fun cs -> findStmt cs.sid) cases, l)
+                               Util.list_map (fun cs -> findStmt cs.sid) cases, l, el)
         | _ -> ()
       in
       List.iter patchstmt !patches;
@@ -130,7 +132,7 @@ class copyBodyVisitor     (host: fundec)                (* The host of the
 
   method vinst (i: instr) = 
     match i with 
-      Call (_, Lval (Var vi, _), _, _) when vi.vid == inlining.vid -> 
+      Call (_, Lval (Var vi, _), _, _, _) when vi.vid == inlining.vid -> 
         raise Recursion
 
     | _ -> DoChildren
@@ -168,7 +170,7 @@ class copyBodyVisitor     (host: fundec)                (* The host of the
 
       (* Now deal with the returns *)
       (match s'.skind with 
-      | Return (ro, l) -> begin
+      | Return (ro, l, el) -> begin
           (* Change this into an assignment followed by a Goto *)
           match ro, retlval with 
             _, None -> (* Function called with no return lval *)
@@ -180,7 +182,7 @@ class copyBodyVisitor     (host: fundec)                (* The host of the
                 
           | Some rv, Some retvar-> 
               s'.skind <-
-                Block (mkBlock [ mkStmt (Instr [(Set (var retvar, rv, l))]);
+                Block (mkBlock [ mkStmt (Instr [(Set (var retvar, rv, l, el))]);
                                  mkStmt (Goto (ref retlab, l)) ])
       end
       | _ -> ());
@@ -226,7 +228,7 @@ let replaceStatement (host: fundec)                         (* The host *)
         match rest with 
           [] -> (* Done *) ()
 
-        | (Call (lvo, Lval (Var fvi, NoOffset), args, l) as i) :: resti -> begin
+        | (Call (lvo, Lval (Var fvi, NoOffset), args, l, el) as i) :: resti -> begin
             if debug then 
               E.log "Checking whether to inline %s\n" fvi.vname;
             let replo: fundec option = 
@@ -269,7 +271,7 @@ let replaceStatement (host: fundec)                         (* The host *)
                       * variable, to obey call by value *)
                      (* Make a local and a copy *)
                      let f' = makeTempVar host ~name:f.vname f.vtype in
-                     prevrinstr := (Set (var f', a, l)) :: !prevrinstr;
+                     prevrinstr := (Set (var f', a, l, el)) :: !prevrinstr;
                      IH.add vmap f.vid f';
                      
                      loopArgs args' formals'
@@ -296,7 +298,7 @@ let replaceStatement (host: fundec)                         (* The host *)
                          (* Make a return variable *)
                          let rv = makeTempVar 
                              host ~name:("ret_" ^ repl.svar.vname) rt in
-                         mkStmtOneInstr (Set (lv, Lval (var rv), l)), Some rv
+                         mkStmtOneInstr (Set (lv, Lval (var rv), l, el)), Some rv
                  end
                in
                ret.labels <- [Label (replLabel ("Lret_" ^ repl.svar.vname),

@@ -1,3 +1,5 @@
+open GoblintCil
+
 (***********************************************************************)
 (*                                                                     *)
 (* Copyright (c) 2007-present.                                         *)
@@ -172,7 +174,7 @@ let remove_node : node -> t -> t
 let print : out_channel -> t -> unit
 =fun chan g -> BatMap.iter (fun pid cfg -> IntraCfg.print_dot chan cfg) g.cfgs
 
-let to_json : t -> json
+let to_json : t -> Yojson.Safe.t
 = fun g ->
   `Assoc (
     BatMap.foldi (fun pid cfg json ->
@@ -222,7 +224,9 @@ let replace_salloc : t -> (string, lval) BatMap.t -> t
       | _ -> g
     ) nodes icfg
 
-let dummy_location = { line = 0; file = ""; byte = 0 }
+let dummy_location = { line = 0; file = ""; byte = 0; column = 0;
+                       endLine = 0; endByte = 0; endColumn = 0;
+                       synthetic = true }
 
 let insert_salloc : t -> (string, lval) BatMap.t -> t
 =fun icfg strmap ->

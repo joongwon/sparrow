@@ -1,3 +1,5 @@
+open GoblintCil
+
 (***********************************************************************)
 (*                                                                     *)
 (* Copyright (c) 2007-present.                                         *)
@@ -186,8 +188,8 @@ let add_extern global cond feat =
 
 let incptr_itself_by_one (lv,e) =
   match lv,e with
-  | (Var x, NoOffset), (BinOp (PlusPI, Lval (Var y,NoOffset),Const (CInt64 (i,_,_)),_))
-     when x.vname = y.vname && Cil.i64_to_int i = 1 -> true
+  | (Var x, NoOffset), (BinOp (PlusPI, Lval (Var y,NoOffset),Const (CInt (i,_,_)),_))
+     when x.vname = y.vname && Cilint.int_of_cilint i = 1 -> true
   | _ -> false
 
 let add_cstring global cond_node cfg feat =
@@ -254,7 +256,7 @@ let add_array_content global cond cfg feat =
       Lval lval -> exists_deref_lval lval
     | UnOp (_, e, _) -> exists_deref e
     | BinOp (_, e1, e2, _) -> (exists_deref e1) || (exists_deref e2)
-    | Question (e, _, _, _) | CastE (_, e) -> exists_deref e
+    | Question (e, _, _, _) | CastE (_, _, e) -> exists_deref e
     | _ -> false
   in
   if exists_deref cond then {feat with array_content = true }
@@ -470,8 +472,8 @@ let add_diff_array_access cfg scc feat =
 
 let inc_itself_by_one (lv,e) =
   match lv,e with
-  | (Var x, NoOffset), (BinOp (PlusA, Lval (Var y,NoOffset),Const (CInt64 (i,_,_)),_))
-     when x.vname = y.vname && Cil.i64_to_int i = 1 -> true
+  | (Var x, NoOffset), (BinOp (PlusA, Lval (Var y,NoOffset),Const (CInt (i,_,_)),_))
+     when x.vname = y.vname && Cilint.int_of_cilint i = 1 -> true
   | _ -> false
 
 let add_idx_pp cfg scc feat =
@@ -567,12 +569,12 @@ let extract global cfg loop_info trset =
 let rec generate_loop_info loopid stmts loop_info =
   List.fold_left (fun info stmt ->
     match stmt.skind with
-      Loop (blk, loc, _, _) -> generate_loop_info loc blk.bstmts info
-    | If (_, tb, fb, _) ->
+      Loop (blk, loc, _, _, _) -> generate_loop_info loc blk.bstmts info
+    | If (_, tb, fb, _, _) ->
         (BatMap.add stmt.sid (CilHelper.s_location loopid) info)
         |> generate_loop_info loopid tb.bstmts |> generate_loop_info loopid fb.bstmts
     | Block blk -> generate_loop_info loopid blk.bstmts info
-    | Switch (_, blk, _, _) -> generate_loop_info loopid blk.bstmts info
+    | Switch (_, blk, _, _, _) -> generate_loop_info loopid blk.bstmts info
     | _ -> BatMap.add stmt.sid (CilHelper.s_location loopid) info) loop_info stmts
 
 let normalize trset =
@@ -621,7 +623,7 @@ class loopRemoveVisitor (loops: string BatSet.t) = object(self)
   inherit nopCilVisitor
   method vstmt (s: Cil.stmt) =
     match s.skind with
-      Loop (blk,loc,_,_) when BatSet.mem (CilHelper.s_location loc) loops ->
+      Loop (blk,loc,_,_,_) when BatSet.mem (CilHelper.s_location loc) loops ->
         Cil.ChangeDoChildrenPost (Cil.mkStmt (Cil.Block blk), id)
     | _ -> Cil.DoChildren
 end
@@ -637,17 +639,31 @@ let get_harmless_loops : Global.t -> loop BatSet.t
     let data = extract_feature global in
     let sparrow_bin_path = Unix.getenv "SPARROW_BIN_PATH" in
     let sparrow_data_path = Unix.getenv "SPARROW_DATA_PATH" in
-    let py = Lymp.init ~exec:"python2" sparrow_bin_path in
-    let py_module = Lymp.get_module py "harmless_unsoundness" in
-    let classifier = Lymp.Pyref (Lymp.get_ref py_module "load" [Lymp.Pystr (sparrow_data_path ^ "/harmless_loop_clf")]) in
+    let library_name = Sys.getenv_opt "PYML_LIBRARY" in
+    if not (Py.is_initialized ()) then
+      Py.initialize ?library_name ~verbose:!Options.debug ();
+    let sys = Py.import "sys" in
+    let _ =
+      Py.Object.call_method (Py.Module.get sys "path") "append"
+        [| Py.String.of_string sparrow_bin_path |]
+    in
+    let py_module = Py.import "harmless_unsoundness" in
+    let load = Py.Module.get py_module "load" in
+    let classifier =
+      Py.Callable.to_function load
+        [| Py.String.of_string (sparrow_data_path ^ "/harmless_loop_clf") |]
+    in
+    let is_harmless = Py.Module.get py_module "is_harmless" in
     let set = BatMap.foldi (fun l fvec loops ->
         let vec = feature_vector_of fvec in
-        let vec = Lymp.Pylist (List.map (fun x -> Lymp.Pyfloat x) vec) in
-        let b = Lymp.get_bool py_module "is_harmless" [classifier; vec] in
+        let py_vec = Py.List.of_list (List.map Py.Float.of_float vec) in
+        let b =
+          Py.Bool.to_bool
+            (Py.Callable.to_function is_harmless [| classifier; py_vec |])
+        in
         if b then BatSet.add l loops else loops
         ) data BatSet.empty
     in
-    Lymp.close py;
     set
 
 let transform : Global.t -> bool

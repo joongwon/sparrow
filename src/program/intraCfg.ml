@@ -1,3 +1,5 @@
+open GoblintCil
+
 (***********************************************************************)
 (*                                                                     *)
 (* Copyright (c) 2007-present.                                         *)
@@ -81,9 +83,9 @@ module Cmd = struct
   =fun s ->
     match s with
     | Instr instrs -> Cinstr instrs
-    | If (exp,b1,b2,loc) -> Cif (exp,b1,b2,loc)
-    | Loop (_,loc,_,_) -> CLoop loc
-    | Return (expo,loc) -> Creturn (expo,loc)
+    | If (exp,b1,b2,loc,_) -> Cif (exp,b1,b2,loc)
+    | Loop (_,loc,_,_,_) -> CLoop loc
+    | Return (expo,loc,_) -> Creturn (expo,loc)
     | _ -> Cskip
 
   let rec to_string : t -> string
@@ -134,7 +136,7 @@ module Scc = Graph.Components.Make(G)
 module GDom = struct
   module V = Node
   type t = G.t
-  let empty = G.empty
+  let empty () = G.empty
   let fromG g = g
   let pred = G.pred
   let succ = G.succ
@@ -142,8 +144,8 @@ module GDom = struct
   let iter_vertex = G.iter_vertex
   let iter_succ = G.iter_succ
   let nb_vertex = G.nb_vertex
-  let add_edge g a b = ()
-  let create : ?size:int -> unit -> t = fun ?size:int () -> empty
+  let add_edge g a b = G.add_edge g a b
+  let create : ?size:int -> unit -> t = fun ?size:int () -> G.empty
 end
 
 module Dom = Graph.Dominator.Make_graph (GDom)
@@ -348,9 +350,10 @@ let flatten_instructions : t -> t
       let cmds =
         List.map (fun i ->
           match i with
-          | Set (lv,e,loc) -> Cmd.Cset (lv,e,loc)
-          | Call (lvo,f,args,loc) -> Cmd.Ccall (lvo,f,args,loc)
+          | Set (lv,e,loc,_) -> Cmd.Cset (lv,e,loc)
+          | Call (lvo,f,args,loc,_) -> Cmd.Ccall (lvo,f,args,loc)
           | Asm (a,b,c,d,e,f) -> Cmd.Casm (a,b,c,d,e,f)
+          | VarDecl _ -> failwith "CIL VarDecl instructions are not supported"
         ) instrs in
       let pairs = List.map (fun c -> (Node.make(),c)) cmds in
       let first,_ = List.nth pairs 0 in
@@ -389,7 +392,7 @@ let make_init_loop fd lv exp loc entry f g =
   let init_node = Node.make () in
   let idxinfo = Cil.makeTempVar fd (Cil.TInt (IInt, [])) in
   let idx = (Cil.Var idxinfo, Cil.NoOffset) in
-  let init_value = Cil.Const (Cil.CInt64 (Int64.zero, IInt, None)) in
+  let init_value = Cil.Const (Cil.CInt (Cilint.zero_cilint, IInt, None)) in
   let init_cmd = Cmd.Cset (idx, init_value, loc) in
   let g = add_cmd init_node init_cmd g in
   (* while (i < exp) *)
@@ -411,7 +414,7 @@ let make_init_loop fd lv exp loc entry f g =
   let (term, g) = f assume_node element g in
   (* i++ *)
   let incr_node = Node.make () in
-  let incr_cmd = Cmd.Cset (idx, Cil.BinOp (Cil.PlusA, Cil.Lval idx, Cil.Const (Cil.CInt64 (Int64.one, IInt, None)), Cil.intType), loc) in
+  let incr_cmd = Cmd.Cset (idx, Cil.BinOp (Cil.PlusA, Cil.Lval idx, Cil.Const (Cil.CInt (Cilint.one_cilint, IInt, None)), Cil.intType), loc) in
   let g = add_cmd incr_node incr_cmd g in
   let g = add_edge term incr_node g in
   let g = add_edge incr_node skip_node g in
@@ -427,7 +430,7 @@ let rec make_nested_array : Cil.fundec -> Cil.lval -> Cil.typ -> Cil.exp -> Cil.
         let tmp = (Cil.Var (Cil.makeTempVar fd (Cil.TPtr (Cil.TVoid [], []))), Cil.NoOffset) in
         let (term, g) = make_array fd tmp t size loc assume_node g in
         let cast_node = Node.make () in
-        let cast_cmd = Cmd.Cset (element, Cil.CastE (TPtr (t, []), Cil.Lval tmp), loc) in
+        let cast_cmd = Cmd.Cset (element, Cil.CastE (Cil.Internal, TPtr (t, []), Cil.Lval tmp), loc) in
         let g = g |> add_cmd cast_node cast_cmd |> add_edge term cast_node in
         make_nested_array fd element t size loc cast_node initialize g
       in
@@ -461,7 +464,7 @@ and generate_allocs_field : Cil.fieldinfo list -> Cil.lval -> Cil.fundec -> node
           let tmp = (Cil.Var (Cil.makeTempVar fd Cil.voidPtrType), Cil.NoOffset) in
           let (term, g) = make_array fd tmp typ exp fieldinfo.floc entry g in
           let cast_node = Node.make () in
-          let cast_cmd = Cmd.Cset (field, Cil.CastE (Cil.TPtr (typ, []), Cil.Lval tmp), fieldinfo.floc) in
+          let cast_cmd = Cmd.Cset (field, Cil.CastE (Cil.Internal, Cil.TPtr (typ, []), Cil.Lval tmp), fieldinfo.floc) in
           let g = g |> add_cmd cast_node cast_cmd |> add_edge term cast_node in
           let (term, g) = make_nested_array fd field typ exp fieldinfo.floc cast_node false g in
             generate_allocs_field t lv fd term g
@@ -490,7 +493,7 @@ let rec generate_allocs : Cil.fundec -> Cil.varinfo list -> node -> t -> (node *
           let tmp = (Cil.Var (Cil.makeTempVar fd Cil.voidPtrType), Cil.NoOffset) in
           let (term, g) = make_array fd tmp typ exp varinfo.vdecl entry g in
           let cast_node = Node.make () in
-          let cast_cmd = Cmd.Cset (lv, Cil.CastE (Cil.TPtr (unrollTypeDeep typ, []), Cil.Lval tmp), varinfo.vdecl) in
+          let cast_cmd = Cmd.Cset (lv, Cil.CastE (Cil.Internal, Cil.TPtr (unrollTypeDeep typ, []), Cil.Lval tmp), varinfo.vdecl) in
           let g = g |> add_cmd cast_node cast_cmd |> add_edge term cast_node in
           let (term, g) = make_nested_array fd lv typ exp varinfo.vdecl cast_node false g in
             generate_allocs fd t term g
@@ -517,7 +520,7 @@ let transform_string_allocs : Cil.fundec -> t -> t
   let rec replace_str : Cil.exp -> Cil.exp * (Cil.lval * string) list
   = fun e ->
     match e with
-      Const (CStr s) ->
+      Const (CStr (s, _)) ->
         let tempinfo = Cil.makeTempVar fd (Cil.TPtr (Cil.TInt (IChar, []), [])) in
         let temp = (Cil.Var tempinfo, Cil.NoOffset) in
           (Lval temp, [(temp, s)])
@@ -541,9 +544,9 @@ let transform_string_allocs : Cil.fundec -> t -> t
         let (e1', l1) = replace_str e1 in
         let (e2', l2) = replace_str e2 in
         (match l1@l2 with [] -> (e, []) | _ -> (BinOp (b, e1', e2', t), l1@l2))
-    | CastE (t, exp) ->
+    | CastE (k, t, exp) ->
         let (exp', l) = replace_str exp in
-        (match l with [] -> (e, l) | _ -> (CastE (t, exp'), l))
+        (match l with [] -> (e, l) | _ -> (CastE (k, t, exp'), l))
     | _ -> (e, [])
   in
   let generate_sallocs : (Cil.lval * string) list -> Cil.location -> node -> t -> (node * t)
@@ -631,13 +634,13 @@ let transform_allocs : Cil.fundec -> t -> t
             let g = add_cmd node cmd g in
             (node, g)
       end
-    | SizeOf typ | CastE (_, SizeOf typ) ->
+    | SizeOf typ | CastE (_, _, SizeOf typ) ->
       begin
         let typ = Cil.unrollTypeDeep typ in
         match lv, typ with
           (Var v, NoOffset), TComp (comp, _) ->   (* dynamic struct alloc *)
             let cast_node = Node.make () in
-            let cast_cmd = Cmd.Cset (lv, Cil.CastE (Cil.TPtr (typ, []), Cil.Lval lv), loc) in
+            let cast_cmd = Cmd.Cset (lv, Cil.CastE (Cil.Internal, Cil.TPtr (typ, []), Cil.Lval lv), loc) in
             g
             |> add_cmd node (Cmd.Calloc (lv, Cmd.Array exp, false, loc))
             |> add_cmd cast_node cast_cmd
@@ -725,7 +728,7 @@ let rec process_gvardecl : Cil.fundec -> Cil.lval -> Cil.location -> node -> t -
       let tmp = (Cil.Var (Cil.makeTempVar fd Cil.voidPtrType), Cil.NoOffset) in
       let (term, g) = make_array fd tmp typ exp loc entry g in
       let cast_node = Node.make () in
-      let cast_cmd = Cmd.Cset (lv, Cil.CastE (Cil.TPtr (typ, []), Cil.Lval tmp), loc) in
+      let cast_cmd = Cmd.Cset (lv, Cil.CastE (Cil.Internal, Cil.TPtr (typ, []), Cil.Lval tmp), loc) in
       let g = g |> add_cmd cast_node cast_cmd |> add_edge term cast_node in
       let (term, g) = make_nested_array fd lv typ exp loc cast_node true g in
       (term, g)
@@ -974,7 +977,7 @@ let print_dom_tree dom_tree =
 
 module Json = Yojson.Safe
 
-let to_json : t -> Json.json
+let to_json : t -> Json.t
 = fun g ->
   let nodes = `Assoc (G.fold_vertex (fun v nodes ->
               (Node.to_string v,

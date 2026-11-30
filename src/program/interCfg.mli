@@ -1,3 +1,5 @@
+open GoblintCil
+
 (***********************************************************************)
 (*                                                                     *)
 (* Copyright (c) 2007-present.                                         *)
@@ -68,4 +70,4 @@ val nodes_of_pid : t -> pid -> Node.t list
 
 (** {2 Print } *)
 
-val to_json : t -> Yojson.Safe.json
+val to_json : t -> Yojson.Safe.t

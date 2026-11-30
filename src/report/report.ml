@@ -1,3 +1,5 @@
+open GoblintCil
+
 (***********************************************************************)
 (*                                                                     *)
 (* Copyright (c) 2007-present.                                         *)
@@ -54,20 +56,20 @@ let partition : query list -> (part_unit, query list) BatMap.t
 let sort_queries : query list -> query list =
 fun queries ->
   List.sort (fun a b ->
-    if Pervasives.compare a.loc.file b.loc.file = 0 then
+    if Stdlib.compare a.loc.file b.loc.file = 0 then
     begin
-      if Pervasives.compare a.loc.line b.loc.line = 0 then
-        Pervasives.compare a.exp b.exp
-      else Pervasives.compare a.loc.line b.loc.line
+      if Stdlib.compare a.loc.line b.loc.line = 0 then
+        Stdlib.compare a.exp b.exp
+      else Stdlib.compare a.loc.line b.loc.line
     end
-    else Pervasives.compare a.loc.file b.loc.file) queries
+    else Stdlib.compare a.loc.file b.loc.file) queries
 
 let sort_partition : (part_unit * query list) list -> (part_unit * query list) list =
 fun queries ->
   List.sort (fun (a,_) (b,_) ->
-    if Pervasives.compare a.file b.file = 0 then
-      Pervasives.compare a.line b.line
-    else Pervasives.compare a.file b.file) queries
+    if Stdlib.compare a.file b.file = 0 then
+      Stdlib.compare a.line b.line
+    else Stdlib.compare a.file b.file) queries
 
 let get_status : query list -> status
 =fun queries ->

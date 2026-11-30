@@ -1,0 +1,12 @@
+(executable
+ (name test)
+ (modules test)
+ (libraries unix str))
+
+(rule
+ (alias runtest)
+ (deps
+  (glob_files *.c)
+  (glob_files *.c.answer))
+ (action
+  (run ./test.exe %{exe:../src/main.exe})))

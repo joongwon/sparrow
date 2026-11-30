@@ -6,71 +6,68 @@ framework and the analysis is sound in design. Sparrow adopts a number of well-f
 static analysis techniques for scalability, precision, and user convenience.
 This is the academic version of Sparrow that is different from the [commercial version][fasoo].
 
-## Build Status
-Linux|MAC OSX
------|-------
-[![Build Status](https://ci.appveyor.com/api/projects/status/github/ropas/sparrow?branch=master&svg=true)](https://ci.appveyor.com/api/projects/status/github/ropas/sparrow)|[![Build Status](https://travis-ci.org/ropas/sparrow.svg?branch=master)](https://travis-ci.org/ropas/sparrow)
- 
 ## Sparrow Dependencies
 To build Sparrow, you need
--   [OCaml][] >= 4.04.0
--   [OPAM][] >= 1.2.2
--   [Batteries][] >= 2.3.1
--   [Cil][] >= 1.7.3
--   [Ocamlgraph][] >= 1.8.7
--   [Apron][] >= 0.9.10
--   [Yojson][] >= 1.2.3
--   [Lymp][] >= 0.1.3
--   [Ppx_compare][] >= 113.33
--   [Ppx_deriving][] >= 4.1
+-   [OCaml][] >= 5.3.0
+-   [OPAM][] >= 2.0
+-   [Dune][] >= 2.1
+-   [Batteries][]
+-   [goblint-cil][] = 2.1.1
+-   [Ocamlgraph][]
+-   [Apron][]
+-   [Yojson][]
+-   [pyml][]
+-   [Ppx_compare][]
+-   [Ppx_deriving][]
 
 Optionally, you need the following prerequisites to use machine-learning features
--   [Python][] >= 2.7
--   [Scikit-learn][] >= 0.18
+(see `requirements.txt`)
+-   [Python][] 3
+-   [Scikit-learn][]
+-   [NumPy][]
 
 [Ocaml]: http://caml.inria.fr
-[OPam]: https://opam.ocaml.org
+[Dune]: https://dune.build
 [Batteries]: http://batteries.forge.ocamlcore.org
-[Cil]: https://github.com/cil-project/cil
+[goblint-cil]: https://github.com/goblint/cil
 [Ocamlgraph]: http://ocamlgraph.lri.fr/index.en.html
 [Apron]: http://apron.cri.ensmp.fr/library
 [Yojson]: http://mjambon.com/yojson.html
-[Lymp]: https://github.com/dbousque/lymp
+[pyml]: https://github.com/thierry-martinez/pyml
 [Ppx_compare]: https://github.com/janestreet/ppx_compare
 [Ppx_deriving]: https://github.com/whitequark/ppx_deriving
 [Python]: https://www.python.org
 [Scikit-learn]: http://scikit-learn.org
+[NumPy]: https://numpy.org
 [OPAM]: http://opam.ocaml.org
 [fasoo]: http://en.fasoo.com/sparrow
 
-## Install Sparrow with OPAM
-The easiest way to install Sparrow is to use [OPAM][].
-Once you have cloned the source codes, run the build script to install the prerequisites and Sparrow:
+## How to Build
+Initialize an OPAM switch, install the dependencies, and build with Dune:
 ```sh
 $ git clone git@github.com:ropas/sparrow.git
 $ cd sparrow
-$ ./build.sh
-$ eval `opam config env`
+$ opam install . --deps-only
+$ dune build
+$ dune test     # run the regression tests
 ```
-After that, you can directly run ```make``` or ```make install```.
 
-Optionally, you need to set up environment variables to use machine-learning features
-depending on the installation prefix.
+Optionally, you need to set up environment variables to use machine-learning features.
+`SPARROW_BIN_PATH` must contain `harmless_unsoundness.py` and `SPARROW_DATA_PATH`
+the trained classifiers. When running from the source tree:
 ```sh
-$ export SPARROW_BIN_PATH= # PREFIX/bin
-$ export SPARROW_DATA_PATH= # PREFIX/etc
+$ export SPARROW_BIN_PATH=$PWD/bin
+$ export SPARROW_DATA_PATH=$PWD/etc
+$ pip install -r requirements.txt
 ```
-For example, if you install Sparrow using OPAM:
-```sh
-$ export SPARROW_BIN_PATH=`opam config var sparrow:bin`
-$ export SPARROW_DATA_PATH=`opam config var sparrow:etc`
-```
+If pyml cannot find the Python shared library, set `PYML_LIBRARY` to its path.
+
 ## Run the analysis
 You can run Sparrow for buffer overflow detection on pre-processed C files. For example:
 ```sh
-$ ./bin/sparrow test.i
+$ dune exec -- sparrow test.i
 # partially flow-sensitive analysis with degree [0-100]
-$ ./bin/sparrow -pfs 10 test.i
+$ dune exec -- sparrow -pfs 10 test.i
 # selectively unsound analysis with bugfinder level [0-2]
-$ ./bin/sparrow -bugfinder 2 test.i
+$ dune exec -- sparrow -bugfinder 2 test.i
 ```
