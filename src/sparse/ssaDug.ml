@@ -20,42 +20,13 @@ module type S = sig
   module DUGraph : Dug.S
   module PowLoc : PowDom.CPO
 
-  type node = BasicDom.Node.t
   type loc
-  type routing
-
-  val carried :
-    Global.t ->
-    Access.t ->
-    frame_locals:PowLoc.t ->
-    InterCfg.pid ->
-    PowLoc.t * PowLoc.t
-
-  val routing :
-    Global.t ->
-    Access.t ->
-    frame_locals:PowLoc.t ->
-    variable:(loc -> (InterCfg.pid * string) option) ->
-    PowLoc.t ->
-    routing
-
-  val route : routing -> InterCfg.pid -> DUGraph.t -> DUGraph.t
-  val route_call : routing -> node -> DUGraph.t -> DUGraph.t
-
-  val single_definitions :
-    Access.t -> PowLoc.t -> node list -> DUGraph.t -> DUGraph.t
-
-  val bypass : Access.t -> DUGraph.t -> DUGraph.t
 
   val make :
-    ?skip_nodes:BasicDom.Node.t BatSet.t ->
     frame_locals:PowLoc.t ->
     variable:(loc -> (InterCfg.pid * string) option) ->
     Global.t * Access.t * PowLoc.t ->
     DUGraph.t
-
-  val to_json_intra : DUGraph.t -> Access.t -> Yojson.Safe.t
-  val to_json_inter : DUGraph.t -> Access.t -> Yojson.Safe.t
 end
 
 module Make
@@ -126,18 +97,6 @@ struct
           let info = Access.Info.filter_out frame_locals info in
           Hashtbl.add memo pid info;
           info
-
-  let carried :
-      Global.t ->
-      Access.t ->
-      frame_locals:PowLoc.t ->
-      pid ->
-      PowLoc.t * PowLoc.t =
-   fun global access ~frame_locals ->
-    let carried = carried_info global access ~frame_locals in
-    fun pid ->
-      let info = carried pid in
-      (Access.Info.defof info, Access.Info.useof info)
 
   (* The routing of a set of locations through the def-use chains: the
      access restricted to them, the frame locals of recursive procedures
@@ -620,8 +579,8 @@ struct
           dug (canonical_nodes dug))
       dug
 
-  let make ?(skip_nodes = BatSet.empty) ~frame_locals ~variable :
-      Global.t * Access.t * PowLoc.t -> DUGraph.t =
+  let make ~frame_locals ~variable : Global.t * Access.t * PowLoc.t -> DUGraph.t
+      =
    fun (global, access, locset) ->
     let nodes = InterCfg.nodesof global.icfg in
     let access = Access.restrict_access access locset in
@@ -632,78 +591,4 @@ struct
     |> draw_intraedges routing |> draw_interedges routing
     |> single_definitions access locset nodes
     |> bypass access |> DUGraph.compact
-
-  let to_json_intra : DUGraph.t -> Access.t -> Yojson.Safe.t =
-   fun g access ->
-    let nodes =
-      `List
-        (DUGraph.fold_node
-           (fun v nodes -> `String (Node.to_string v) :: nodes)
-           g [])
-    in
-    let edges =
-      `List
-        (DUGraph.fold_edges
-           (fun src dst edges ->
-             let spid = InterCfg.Node.get_pid src in
-             let dpid = InterCfg.Node.get_pid dst in
-             if spid = dpid then
-               let addrset = DUGraph.get_abslocs src dst g in
-               let access_proc = Access.find_proc spid access in
-               let localset =
-                 PowLoc.filter (fun x -> Access.Info.mem x access_proc) addrset
-               in
-               if PowLoc.is_empty localset then edges
-               else
-                 `List
-                   [
-                     `String (Node.to_string src);
-                     `String (Node.to_string dst);
-                     `String
-                       (PowLoc.fold
-                          (fun addr s -> Loc.to_string addr ^ "," ^ s)
-                          localset "");
-                   ]
-                 :: edges
-             else edges)
-           g [])
-    in
-    `Assoc [ ("nodes", nodes); ("edges", edges) ]
-
-  let to_json_inter : DUGraph.t -> Access.t -> Yojson.Safe.t =
-   fun g access ->
-    let nodes =
-      `List
-        (DUGraph.fold_node
-           (fun v nodes -> `String (Node.to_string v) :: nodes)
-           g [])
-    in
-    let edges =
-      `List
-        (DUGraph.fold_edges
-           (fun src dst edges ->
-             let spid = InterCfg.Node.get_pid src in
-             let dpid = InterCfg.Node.get_pid dst in
-             if not (spid = dpid) then
-               let addrset = DUGraph.get_abslocs src dst g in
-               let access_proc = Access.find_proc spid access in
-               let localset =
-                 PowLoc.filter (fun x -> Access.Info.mem x access_proc) addrset
-               in
-               if PowLoc.is_empty localset then edges
-               else
-                 `List
-                   [
-                     `String (Node.to_string src);
-                     `String (Node.to_string dst);
-                     `String
-                       (PowLoc.fold
-                          (fun addr s -> Loc.to_string addr ^ "," ^ s)
-                          localset "");
-                   ]
-                 :: edges
-             else edges)
-           g [])
-    in
-    `Assoc [ ("nodes", nodes); ("edges", edges) ]
 end

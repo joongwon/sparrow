@@ -23,11 +23,6 @@ let l_clock = ref 0.0
 module type S = sig
   module Dom : InstrumentedMem.S
 
-  module DUGraph :
-    Dug.S with type Loc.t = Dom.A.t and type PowLoc.t = Dom.PowA.t
-
-  module Worklist : Worklist.S with type DUGraph.t = DUGraph.t
-
   module Table :
     MapDom.CPO
       with type t = MapDom.MakeCPO(BasicDom.Node)(Dom).t
@@ -40,16 +35,6 @@ module type S = sig
        and type Dom.A.t = Dom.A.t
        and type Dom.PowA.t = Dom.PowA.t
 
-  module Rows :
-    Rows.S
-      with module Dom = Dom
-       and module DUGraph = DUGraph
-       and module Worklist = Worklist
-
-  type analysis_state = Worklist.t * Global.t
-  type step = BasicDom.Node.t -> Dom.t * Global.t -> Dom.t * Global.t
-  type visit = DUGraph.t -> DUGraph.node -> analysis_state -> analysis_state
-
   val frame_locals_of :
     (Global.t ->
     defs_at:(BasicDom.Node.t -> Dom.PowA.t) ->
@@ -58,18 +43,6 @@ module type S = sig
     ref
 
   val variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref
-  val analyze_node : Rows.t -> step -> visit
-
-  val widening :
-    visit ->
-    DUGraph.t ->
-    DUGraph.node BatSet.t ->
-    analysis_state ->
-    analysis_state
-
-  val perform_with :
-    (Rows.t -> visit) -> Spec.t -> Global.t -> Global.t * Table.t * Table.t
-
   val perform : Spec.t -> Global.t -> Global.t * Table.t * Table.t
 end
 
@@ -84,10 +57,6 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
   module Spec = Sem.Spec
   module PowLoc = Sem.Dom.PowA
   module Rows = Rows.Make (Dom) (DUGraph) (Worklist)
-
-  type analysis_state = Worklist.t * Global.t
-  type step = Node.t -> Dom.t * Global.t -> Dom.t * Global.t
-  type visit = DUGraph.t -> DUGraph.node -> analysis_state -> analysis_state
 
   (* The frame locals of the program (FrameLocal), from the global state and
      the access; the interval instance sets it (ItvAnalysis), others have
@@ -106,7 +75,7 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
   let variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref =
     ref (fun _ -> None)
 
-  let print_iteration idx =
+  let print_iteration () =
     total_iterations := !total_iterations + 1;
     if !total_iterations = 1 then (
       g_clock := Sys.time ();
@@ -123,12 +92,11 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
     end
 
   (* The visit of a node in the widening phase on the rows *)
-  let analyze_node : Rows.t -> step -> visit =
-   fun rows step _ idx (works, global) ->
-    print_iteration idx;
+  let analyze_node rows spec _ idx (works, global) =
+    print_iteration ();
     let i = Rows.index rows idx in
     let works = ref works in
-    let global = Rows.update rows works i (step idx) global in
+    let global = Rows.update rows works i (Sem.run Strong spec idx) global in
     (!works, global)
 
   (* fixpoint iterator that can be used in both widening and narrowing phases *)
@@ -139,7 +107,7 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
       Worklist.t * (Global.t * Table.t * Table.t) ->
       Worklist.t * (Global.t * Table.t * Table.t) =
    fun spec dug idx (works, (global, inputof, outputof)) ->
-    print_iteration idx;
+    print_iteration ();
     let pred = DUGraph.pred idx dug in
     let input =
       List.fold_left
@@ -170,32 +138,24 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
     | None -> (works, state)
     | Some (idx, rest) -> iterate f dug (f dug idx (rest, state))
 
-  (* the widening phase from the given nodes, each visit by [visit] *)
-  let widening :
-      visit ->
-      DUGraph.t ->
-      DUGraph.node BatSet.t ->
-      analysis_state ->
-      analysis_state =
-   fun visit dug nodes (worklist, global) ->
+  let widening rows spec dug (worklist, global) =
     total_iterations := 0;
-    ( worklist |> Worklist.push_init nodes |> fun init_worklist ->
-      iterate visit dug (init_worklist, global) )
+    ( worklist |> Worklist.push_init (DUGraph.nodesof dug)
+    |> fun init_worklist ->
+      iterate (analyze_node rows spec) dug (init_worklist, global) )
     |> fun x ->
     my_prerr_endline
       ("\n#iteration in widening : " ^ string_of_int !total_iterations);
     x
 
-  let narrowing ?(initnodes = BatSet.empty) :
+  let narrowing :
       Spec.t ->
       DUGraph.t ->
       Worklist.t * (Global.t * Table.t * Table.t) ->
       Worklist.t * (Global.t * Table.t * Table.t) =
    fun spec dug (worklist, state) ->
     total_iterations := 0;
-    ( worklist
-    |> Worklist.push_init
-         (if BatSet.is_empty initnodes then DUGraph.nodesof dug else initnodes)
+    ( worklist |> Worklist.push_init (DUGraph.nodesof dug)
     |> fun init_worklist ->
       iterate
         (analyze_node_with_otable (Dom.narrow, fun x y -> Dom.le y x) spec)
@@ -284,7 +244,8 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
       ("#flow-sensitive abstract locations  = "
       ^ string_of_int (PowLoc.cardinal spec.Spec.locset_fs))
 
-  let perform_with visit spec global =
+  let perform : Spec.t -> Global.t -> Global.t * Table.t * Table.t =
+   fun spec global ->
     print_spec spec;
     let access =
       StepManager.stepf false "Access Analysis"
@@ -322,8 +283,7 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
       nodes;
     let worklist, global =
       StepManager.stepf false "Fixpoint iteration with widening"
-        (widening (visit rows) dug (DUGraph.nodesof dug))
-        (worklist, global)
+        (widening rows spec dug) (worklist, global)
     in
     let table memories init =
       list_fold
@@ -339,12 +299,6 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
     |> StepManager.stepf_opt !Options.narrow false
          "Fixpoint iteration with narrowing" (narrowing spec dug)
     |> fun (_, (global, inputof, outputof)) -> (global, inputof, outputof)
-
-  let perform : Spec.t -> Global.t -> Global.t * Table.t * Table.t =
-   fun spec global ->
-    perform_with
-      (fun rows -> analyze_node rows (Sem.run Strong spec))
-      spec global
 end
 
 module Make (Sem : AbsSem.S) = MakeWithAccess (AccessSem.Make (Sem))

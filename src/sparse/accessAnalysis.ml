@@ -45,20 +45,10 @@ module Make (Sem : AccessSem.S) = struct
       Access.t =
    fun global locset mem f ->
     let nodes = InterCfg.nodesof global.icfg in
-    let initial =
-      list_fold
-        (fun node ->
-          Access.add_node node (Sem.accessof ~locset global node f mem))
-        nodes Access.empty
-    in
-    let abslocs =
-      Access.fold
-        (fun _ access acc ->
-          PowLoc.union_small_big (Access.Info.useof access) acc
-          |> PowLoc.union_small_big (Access.Info.defof access))
-        initial PowLoc.empty
-    in
-    Access.add_total_abslocs abslocs initial
+    list_fold
+      (fun node ->
+        Access.add_node node (Sem.accessof ~locset global node f mem))
+      nodes Access.empty
 
   let init_access_proc : Access.t -> Access.t =
    fun access ->
@@ -120,15 +110,6 @@ module Make (Sem : AccessSem.S) = struct
     let add_loc_pid loc pid = Access.add_proc_local pid loc in
     LocMap.fold add_loc_pid loc2proc access
 
-  let init_access_program_local : Access.t -> Access.t =
-   fun access ->
-    let local =
-      Access.fold_proc_local
-        (fun _ local acc -> PowLoc.union acc local)
-        access PowLoc.empty
-    in
-    Access.add_program_local local access
-
   let init_defs_of : Access.t -> Access.t =
    fun access ->
     Access.fold
@@ -164,5 +145,5 @@ module Make (Sem : AccessSem.S) = struct
     |> init_access_proc_reach pids global.callgraph
     |> init_access_proc_local
     |> init_access_proc_reach_wo_local pids global.callgraph
-    |> init_access_program_local |> init_defs_of |> init_uses_of
+    |> init_defs_of |> init_uses_of
 end

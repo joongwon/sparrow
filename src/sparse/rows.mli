@@ -30,7 +30,6 @@ module type S = sig
       locations on them; [defined] bounds what its transfer writes. *)
 
   val index : t -> BasicDom.Node.t -> int
-  val node : t -> int -> BasicDom.Node.t
   val inputs : t -> Dom.t array
   val outputs : t -> Dom.t array
 

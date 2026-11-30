@@ -25,7 +25,6 @@ module type S = sig
     t
 
   val index : t -> BasicDom.Node.t -> int
-  val node : t -> int -> BasicDom.Node.t
   val inputs : t -> Dom.t array
   val outputs : t -> Dom.t array
 
@@ -175,7 +174,6 @@ struct
     { rows with starts; carriers; defined }
 
   let index rows n = Index.find rows.index n
-  let node rows i = rows.nodes.(i)
   let inputs rows = rows.inputs
   let outputs rows = rows.outputs
 
