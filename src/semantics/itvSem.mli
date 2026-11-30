@@ -15,16 +15,6 @@ include
      and type Dom.A.t = BasicDom.Loc.t
      and type Dom.PowA.t = BasicDom.PowLoc.t
 
-val with_transfer_hook :
-  (AbsSem.update_mode ->
-  Spec.t ->
-  BasicDom.Node.t ->
-  Dom.t ->
-  Global.t ->
-  (Dom.t * Global.t) option) ->
-  (unit -> 'a) ->
-  'a
-
 val eval_lv :
   ?spec:Spec.t ->
   BasicDom.Proc.t ->
