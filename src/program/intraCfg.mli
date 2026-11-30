@@ -15,10 +15,6 @@ module Node : sig
   val entry : t
   val exit : t
   val id : t -> int
-  val get_initial_id : unit -> int
-  val get_next_id : unit -> int
-  val set_next_id : int -> unit
-  val of_id : int -> t
 end
 
 module NodeSet : BatSet.S with type elt = Node.t
@@ -58,7 +54,6 @@ module Cmd : sig
 
   val fromCilStmt : Sparrow_cil.stmtkind -> t
   val to_string : t -> string
-  val location_of : t -> Sparrow_cil.location
 end
 
 type t
@@ -68,19 +63,8 @@ and node = Node.t
 and cmd = Cmd.t
 
 val init : Sparrow_cil.fundec -> Sparrow_cil.location -> t
-
-val generate_module_global_proc :
-  Sparrow_cil.global list -> Sparrow_cil.fundec -> t
-
 val generate_global_proc : Sparrow_cil.global list -> Sparrow_cil.fundec -> t
-
-val transform_string_allocs : Sparrow_cil.fundec -> t -> t
-(** The stock string-argument normalization ([Csalloc] nodes before a command),
-    exported unchanged: a client that builds the units alone rebuilds a call's
-    merged-program commands with it when the merged callee is not [Extern]. *)
-
 val get_pid : t -> string
-val get_fd : t -> Sparrow_cil.fundec
 val get_formals : t -> Sparrow_cil.varinfo list
 val get_scc_list : t -> node list list
 val nodesof : t -> node list

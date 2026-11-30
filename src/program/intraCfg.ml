@@ -29,10 +29,6 @@ module Node = struct
   let entry = ENTRY
   let exit = EXIT
   let nid = ref 0
-  let initial_id = !nid
-  let get_initial_id () = initial_id
-  let get_next_id () = !nid
-  let set_next_id value = nid := value
 
   let fromCilStmt : Sparrow_cil.stmt -> t =
    fun s ->
@@ -43,8 +39,6 @@ module Node = struct
     nid := !nid + 1;
     Node !nid
 
-  (* rebuild a node from its id (no counter effect) *)
-  let of_id i = Node i
   let id n = match n with ENTRY | EXIT -> -1 | Node id -> id
 
   let to_string : t -> string =
@@ -177,9 +171,7 @@ let empty : Sparrow_cil.fundec -> t =
   }
 
 let get_pid : t -> string = fun g -> g.fd.svar.vname
-let get_fd : t -> Sparrow_cil.fundec = fun g -> g.fd
 let get_formals : t -> Sparrow_cil.varinfo list = fun g -> g.fd.sformals
-
 let get_scc_list : t -> node list list = fun g -> g.scc_list
 
 let children_of_dom_tree node g =
@@ -886,9 +878,8 @@ let insert_return_before_exit : t -> t =
   in
   (* A never-returning function (e.g. an infinite loop, or a body that only
      exit()s/abort()s) has no node flowing to EXIT, so EXIT is never added to
-     the graph.  The whole program never has these (mergecil + reachability
-     prune them), but a translation unit built alone can -- guard against asking
-     ocamlgraph for the predecessors of a vertex that is not present. *)
+     the graph -- guard against asking ocamlgraph for the predecessors of a
+     vertex that is not present. *)
   if G.mem_vertex g.graph Node.EXIT then
     list_fold add_return (pred Node.EXIT g) g
   else g
@@ -990,13 +981,8 @@ let get_main_dec :
     None globals
 
 let process_fundecl :
-    Sparrow_cil.fundec ->
-    Sparrow_cil.fundec ->
-    Sparrow_cil.location ->
-    node ->
-    t ->
-    node * t =
- fun fd fundecl loc node g ->
+    Sparrow_cil.fundec -> Sparrow_cil.location -> node -> t -> node * t =
+ fun fundecl loc node g ->
   let new_node = Node.make () in
   let cmd = Cmd.Cfalloc ((Var fundecl.svar, NoOffset), fundecl, loc) in
   let g = add_edge node new_node (add_cmd new_node cmd g) in
@@ -1082,77 +1068,66 @@ let init : Sparrow_cil.fundec -> Sparrow_cil.location -> t =
   |> transform_string_allocs fd (* generate salloc (string alloc) cmds *)
   |> remove_empty_nodes |> insert_return_nodes |> insert_return_before_exit
 
-(* [defined_extern_storage = false] (the whole program): an [extern]
-   declaration of a variable the program defines gets no storage of its own.
-   C gives storage and zero initialization to definitions and tentative
-   definitions only; the definition's own construction provides them.  A
-   variable declared but never defined keeps the declaration's storage.  A
-   translation unit alone keeps every declaration's construction.
+(* The chain of the global procedure: the storage of every definition, then
+   the rest of the globals in order, then the call to main.
 
-   The whole program also constructs the storage of every definition before
-   the rest of the chain.  C gives
-   every object of static duration its storage before any initializer runs,
-   and an initializer reads that storage when it takes the address of a
-   field or an element, or lets an array decay ([&s.f], [&a[i]], [a]).
-   Without its own declaration storage, a use in an earlier unit than the
-   defining one would otherwise read nothing, and the result would depend on
-   the order of the units.  The storage of a definition is what its
+   An [extern] declaration of a variable the program defines gets no storage
+   of its own.  C gives storage and zero initialization to definitions and
+   tentative definitions only; the definition's own construction provides
+   them.  A variable declared but never defined keeps the declaration's
+   storage.
+
+   The storage of every definition is constructed before the rest of the
+   chain.  C gives every object of static duration its storage before any
+   initializer runs, and an initializer reads that storage when it takes the
+   address of a field or an element, or lets an array decay ([&s.f], [&a[i]],
+   [a]).  Without its own declaration storage, a use in an earlier unit than
+   the defining one would otherwise read nothing, and the result would depend
+   on the order of the units.  The storage of a definition is what its
    declaration alone would construct ([process_gvardecl]); the initializer
-   ([process_init]) keeps its place.  A translation unit alone keeps one
-   pass: every use there follows a declaration with storage.
+   ([process_init]) keeps its place.
 
-   The whole program also constructs every variable once.  C gives an
-   object one storage and one initialization: its initialized definition's
-   (a tentative definition contributes zero initialization only when no
-   initialized definition exists).  The CIL merge keeps a tentative
-   definition that comes first in the merge order and also the later
-   initialized definition of the same variable, and both items then carry
-   the shared varinfo's initializer (mergecil pass 2, [renameVisitor#vglob]);
-   a later tentative definition, or a tentative definition after the
-   initialized one, is dropped.  A translation unit keeps one definition of
-   a variable (cabs2cil turns the others into declarations), so several
-   definitions of one variable in the whole program are exactly this case:
-   the first is the tentative definition and the second the initialized
-   one.  Only the initialized definition constructs the variable (storage
-   and initializer, at its own position); the tentative definition
-   constructs nothing, as a declaration of a defined variable.  Further
-   definitions repeat an initialized definition (invalid C) and construct
-   nothing either. *)
-let generate_global_chain ?(defined_extern_storage = true) globals fd =
-  let defined =
-    if defined_extern_storage then fun _ -> false
-    else begin
-      let names = Hashtbl.create 257 in
-      List.iter
-        (function
-          | Sparrow_cil.GVar (variable, _, _) ->
-              Hashtbl.replace names variable.Sparrow_cil.vname ()
-          | _ -> ())
-        globals;
-      fun (variable : Sparrow_cil.varinfo) -> Hashtbl.mem names variable.vname
-    end
-  in
+   Every variable is constructed once.  C gives an object one storage and one
+   initialization: its initialized definition's (a tentative definition
+   contributes zero initialization only when no initialized definition
+   exists).  The CIL merge keeps a tentative definition that comes first in
+   the merge order and also the later initialized definition of the same
+   variable, and both items then carry the shared varinfo's initializer
+   (mergecil pass 2, [renameVisitor#vglob]); a later tentative definition, or
+   a tentative definition after the initialized one, is dropped.  A
+   translation unit keeps one definition of a variable (cabs2cil turns the
+   others into declarations), so several definitions of one variable in the
+   whole program are exactly this case: the first is the tentative definition
+   and the second the initialized one.  Only the initialized definition
+   constructs the variable (storage and initializer, at its own position);
+   the tentative definition constructs nothing, as a declaration of a defined
+   variable.  Further definitions repeat an initialized definition (invalid
+   C) and construct nothing either. *)
+let generate_global_proc : Sparrow_cil.global list -> Sparrow_cil.fundec -> t =
+ fun globals fd ->
+  let defined = Hashtbl.create 257 in
+  List.iter
+    (function
+      | Sparrow_cil.GVar (variable, _, _) ->
+          Hashtbl.replace defined variable.Sparrow_cil.vname ()
+      | _ -> ())
+    globals;
   (* the definition (global index) that constructs a variable defined more
      than once in the whole program: the second, its initialized definition *)
-  let constructing =
-    let table = Hashtbl.create 17 in
-    if not defined_extern_storage then begin
-      let occurrences = Hashtbl.create 257 in
-      List.iteri
-        (fun index global ->
-          match global with
-          | Sparrow_cil.GVar (variable, _, _) ->
-              let name = variable.Sparrow_cil.vname in
-              let count =
-                Option.value (Hashtbl.find_opt occurrences name) ~default:0
-              in
-              Hashtbl.replace occurrences name (count + 1);
-              if count = 1 then Hashtbl.replace table name index
-          | _ -> ())
-        globals
-    end;
-    table
-  in
+  let constructing = Hashtbl.create 17 in
+  let occurrences = Hashtbl.create 257 in
+  List.iteri
+    (fun index global ->
+      match global with
+      | Sparrow_cil.GVar (variable, _, _) ->
+          let name = variable.Sparrow_cil.vname in
+          let count =
+            Option.value (Hashtbl.find_opt occurrences name) ~default:0
+          in
+          Hashtbl.replace occurrences name (count + 1);
+          if count = 1 then Hashtbl.replace constructing name index
+      | _ -> ())
+    globals;
   let constructs (variable : Sparrow_cil.varinfo) gidx =
     match Hashtbl.find_opt constructing variable.vname with
     | None -> true
@@ -1160,82 +1135,33 @@ let generate_global_chain ?(defined_extern_storage = true) globals fd =
   in
   (* (global, its index), in chain order *)
   let items = List.mapi (fun gidx global -> (global, gidx)) globals in
-  let emit build (node, g) = build node g in
-  (* the storage a definition constructs: none for a single initializer *)
-  let definition_storage variable initinfo location =
-    match initinfo.init with
-    | None | Some (CompoundInit _) ->
-        Some
-          (fun node g ->
-            process_gvardecl fd (Sparrow_cil.var variable) location node g)
-    | Some (SingleInit _) -> None
-  in
-  let definition_initializer variable initinfo location =
-    match initinfo.init with
-    | None -> None
-    | Some init ->
-        Some
-          (fun node g ->
-            process_init fd (Sparrow_cil.var variable) init location node g)
-  in
-  let storage_first = not defined_extern_storage in
-  let start = (Node.ENTRY, empty fd) in
+  (* the storage of every definition: none for a single initializer *)
   let start =
-    if not storage_first then start
-    else
-      List.fold_left
-        (fun acc (global, gidx) ->
-          match global with
-          | Sparrow_cil.GVar (variable, _, _)
-            when not (constructs variable gidx) ->
-              acc
-          | Sparrow_cil.GVar (variable, initinfo, location) -> (
-              match definition_storage variable initinfo location with
-              | Some build -> emit build acc
-              | None -> acc)
-          | _ -> acc)
-        start items
+    List.fold_left
+      (fun (node, g) (global, gidx) ->
+        match global with
+        | Sparrow_cil.GVar
+            (variable, { init = None | Some (CompoundInit _) }, location)
+          when constructs variable gidx ->
+            process_gvardecl fd (Sparrow_cil.var variable) location node g
+        | _ -> (node, g))
+      (Node.ENTRY, empty fd)
+      items
   in
-  List.fold_left
-    (fun acc (global, gidx) ->
-      match global with
-      | Sparrow_cil.GVar (variable, _, _) when not (constructs variable gidx) ->
-          acc
-      | Sparrow_cil.GVar (variable, initinfo, location) -> (
-          let acc =
-            if storage_first then acc
-            else
-              match definition_storage variable initinfo location with
-              | Some build -> emit build acc
-              | None -> acc
-          in
-          match definition_initializer variable initinfo location with
-          | Some build -> emit build acc
-          | None -> acc)
-      | Sparrow_cil.GVarDecl (variable, _) when defined variable -> acc
-      | Sparrow_cil.GVarDecl (variable, location) ->
-          emit
-            (fun node g ->
-              process_gvardecl fd (Sparrow_cil.var variable) location node g)
-            acc
-      | Sparrow_cil.GFun (function_, location) ->
-          emit (fun node g -> process_fundecl fd function_ location node g) acc
-      | Sparrow_cil.GType _ | Sparrow_cil.GCompTag _
-      | Sparrow_cil.GCompTagDecl _ | Sparrow_cil.GEnumTag _
-      | Sparrow_cil.GEnumTagDecl _ | Sparrow_cil.GAsm _ | Sparrow_cil.GPragma _
-      | Sparrow_cil.GText _ ->
-          acc)
-    start items
-
-let generate_global_proc : Sparrow_cil.global list -> Sparrow_cil.fundec -> t =
- fun globals fd ->
   let term, g =
-    generate_global_chain ~defined_extern_storage:false globals fd
-  in
-  let finish g =
-    g |> generate_assumes |> flatten_instructions |> remove_if_loop
-    |> transform_string_allocs fd (* generate salloc (string alloc) cmds *)
-    |> remove_empty_nodes |> insert_return_nodes
+    List.fold_left
+      (fun ((node, g) as acc) (global, gidx) ->
+        match global with
+        | Sparrow_cil.GVar (variable, { init = Some init }, location)
+          when constructs variable gidx ->
+            process_init fd (Sparrow_cil.var variable) init location node g
+        | Sparrow_cil.GVarDecl (variable, location)
+          when not (Hashtbl.mem defined variable.vname) ->
+            process_gvardecl fd (Sparrow_cil.var variable) location node g
+        | Sparrow_cil.GFun (function_, location) ->
+            process_fundecl function_ location node g
+        | _ -> acc)
+      start items
   in
   let main_dec, main_loc =
     match get_main_dec globals with
@@ -1250,15 +1176,9 @@ let generate_global_proc : Sparrow_cil.global list -> Sparrow_cil.fundec -> t =
   in
   g |> add_cmd call_node call_cmd |> add_edge term call_node
   |> add_edge call_node Node.EXIT
-  |> finish
-
-let generate_module_global_proc :
-    Sparrow_cil.global list -> Sparrow_cil.fundec -> t =
- fun globals fd ->
-  let term, g = generate_global_chain globals fd in
-  g |> add_edge term Node.EXIT |> generate_assumes |> flatten_instructions
-  |> remove_if_loop |> transform_string_allocs fd |> remove_empty_nodes
-  |> insert_return_nodes
+  |> generate_assumes |> flatten_instructions |> remove_if_loop
+  |> transform_string_allocs fd (* generate salloc (string alloc) cmds *)
+  |> remove_empty_nodes |> insert_return_nodes
 
 let unreachable_node : t -> NodeSet.t =
  fun g ->

@@ -21,9 +21,6 @@
    so the source name is the merged name without the suffix [___N] the merge
    appends. *)
 
-let clear () = ()
-let install_from_merge () = ()
-
 let source_name name =
   match String.rindex_opt name '_' with
   | Some i

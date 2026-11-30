@@ -81,21 +81,6 @@ let gen_cfgs file =
          | _ -> m)
        file.Sparrow_cil.globals BatMap.empty)
 
-(* module (translation-unit) variant: the global proc only initializes the
-   globals and does NOT call main, so a main-less library module still gets
-   a complete InterCfg *)
-let gen_module_cfgs file =
-  BatMap.add global_proc
-    (IntraCfg.generate_module_global_proc file.Sparrow_cil.globals
-       (Sparrow_cil.emptyFunction global_proc))
-    (list_fold
-       (fun g m ->
-         match g with
-         | Sparrow_cil.GFun (f, loc) ->
-             BatMap.add f.svar.vname (IntraCfg.init f loc) m
-         | _ -> m)
-       file.Sparrow_cil.globals BatMap.empty)
-
 let compute_dom_and_scc icfg =
   {
     icfg with
@@ -120,12 +105,6 @@ let cfgof : t -> pid -> IntraCfg.t =
   with Not_found ->
     prerr_endline ("InterCfg.cfgof " ^ pid);
     raise Not_found
-
-(* Add (or replace) the IntraCfg.t bound to [pid]. *)
-let add_cfg : pid -> IntraCfg.t -> t -> t =
- fun pid cfg g -> { g with cfgs = BatMap.add pid cfg g.cfgs }
-
-let mem_cfg : pid -> t -> bool = fun pid g -> BatMap.mem pid g.cfgs
 
 let cmdof : t -> Node.t -> IntraCfg.cmd =
  fun g (pid, node) -> IntraCfg.find_cmd node (cfgof g pid)
@@ -305,79 +284,4 @@ let init : Sparrow_cil.file -> t =
     call_edges = BatMap.empty;
   }
   |> opt !Options.optil optimize_il
-  |> compute_dom_and_scc
-
-(* module variant of [init]: no main required (see [gen_module_cfgs]) *)
-let init_module : Sparrow_cil.file -> t =
- fun file ->
-  {
-    cfgs = gen_module_cfgs file;
-    globals = file.Sparrow_cil.globals;
-    call_edges = BatMap.empty;
-  }
-  |> opt !Options.optil optimize_il
-  |> compute_dom_and_scc
-
-(* Stable (function-local) node ids: reset the IntraCfg node counter
-   before each function's CFG build, so a function's node ids -- and
-   therefore its allocation-site identities -- depend only on its own
-   body.  The same function then gets the same ids whether built
-   alone or inside the merged program.  The global proc's ids remain
-   content-dependent (its body differs between a unit and the merged
-   program).  Node ids stay unique within each CFG;
-   nothing in the analysis requires cross-CFG uniqueness. *)
-let reset_node_counter () =
-  IntraCfg.Node.set_next_id (IntraCfg.Node.get_initial_id ())
-
-let gen_cfgs_stable_gproc gproc_of_file file =
-  reset_node_counter ();
-  let gproc = gproc_of_file file in
-  BatMap.add global_proc gproc
-    (list_fold
-       (fun g m ->
-         match g with
-         | Sparrow_cil.GFun (f, loc) ->
-             reset_node_counter ();
-             BatMap.add f.svar.vname (IntraCfg.init f loc) m
-         | _ -> m)
-       file.Sparrow_cil.globals BatMap.empty)
-
-(* The stable builder resets the node counter for each function, but optimizes
-   only after every CFG has been built. The counter left by the final function
-   is not fresh in another CFG: an array initializer's replacement can overwrite
-   an assume or assignment there. Allocate optimization nodes above this CFG's
-   own maximum, independently of the other functions and the traversal order.
-   The whole-program optimizer and the global procedure of a unit built alone
-   stay as they are. *)
-let optimize_il_stable icfg =
-  map_cfgs
-    (fun cfg ->
-      if IntraCfg.get_pid cfg = global_proc then IntraCfg.optimize cfg
-      else
-        let previous = IntraCfg.Node.get_next_id () in
-        let last =
-          List.fold_left
-            (fun maximum node -> max maximum (IntraCfg.Node.id node))
-            (IntraCfg.Node.get_initial_id ())
-            (IntraCfg.nodesof cfg)
-        in
-        IntraCfg.Node.set_next_id last;
-        Fun.protect
-          ~finally:(fun () -> IntraCfg.Node.set_next_id previous)
-          (fun () -> IntraCfg.optimize cfg))
-    icfg
-
-let init_module_stable : Sparrow_cil.file -> t =
- fun file ->
-  {
-    cfgs =
-      gen_cfgs_stable_gproc
-        (fun file ->
-          IntraCfg.generate_module_global_proc file.Sparrow_cil.globals
-            (Sparrow_cil.emptyFunction global_proc))
-        file;
-    globals = file.Sparrow_cil.globals;
-    call_edges = BatMap.empty;
-  }
-  |> opt !Options.optil optimize_il_stable
   |> compute_dom_and_scc

@@ -33,12 +33,8 @@ let parseOneFile : string -> C.file =
  fun fname ->
   (* PARSE and convert to CIL *)
   if !Cilutil.printStages then ignore (E.log "Parsing %s\n" fname);
-  SourceName.clear ();
-  let finish cil =
-    if not (Feature.enabled "epicenter") then Rmtmps.removeUnusedTemps cil
-  in
   let cil = F.parse fname () in
-  finish cil;
+  if not (Feature.enabled "epicenter") then Rmtmps.removeUnusedTemps cil;
   cil
 
 let parse : unit -> C.file =
@@ -52,7 +48,6 @@ let parse : unit -> C.file =
       Mergecil.ignore_merge_conflicts := true;
       let merged = Stats.time "merge" (Mergecil.merge files) "merged" in
       if !E.hadErrors then E.s (E.error "There were errors during merging");
-      SourceName.install_from_merge ();
       merged
 
 let makeCFGinfo : Sparrow_cil.file -> Sparrow_cil.file =
