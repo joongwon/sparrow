@@ -31,7 +31,6 @@ let args : string -> unit =
 
 let parseOneFile : string -> C.file =
  fun fname ->
-  FrontendPolicy.configure_cil ();
   (* PARSE and convert to CIL *)
   if !Cilutil.printStages then ignore (E.log "Parsing %s\n" fname);
   SourceName.clear ();
