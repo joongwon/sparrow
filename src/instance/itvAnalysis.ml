@@ -115,8 +115,19 @@ let check_nd v1 : (status * Allocsite.t option * string) list =
   else if PowLoc.mem Loc.null ploc then [ (UnProven, None, "Null Dereference") ]
   else [ (Proven, None, "") ]
 
-let inspect_aexp_bo_with ~eval ~eval_lv ~eval_copy_length ~make_query aexp mem
-    queries =
+let make_query node exp ~loc ~allocsite ~status ~desc =
+  { node; exp; loc; allocsite; status; desc; src = None }
+
+let inspect_aexp_bo node aexp mem queries =
+  let pid = InterCfg.Node.get_pid node in
+  let eval e = ItvSem.eval pid e mem in
+  let eval_lv lv = ItvSem.eval_lv pid lv mem in
+  let eval_copy_length e =
+    eval
+      (Sparrow_cil.BinOp
+         (Sparrow_cil.MinusA, e, Sparrow_cil.mone, Sparrow_cil.intType))
+  in
+  let make_query = make_query node aexp in
   (match aexp with
     | ArrayExp (lv, e, loc) ->
         let v1 = Mem.lookup (eval_lv lv) mem in
@@ -173,7 +184,9 @@ let inspect_aexp_bo_with ~eval ~eval_lv ~eval_copy_length ~make_query aexp mem
     | _ -> [])
   @ queries
 
-let inspect_aexp_nd_with ~eval ~make_query aexp _mem queries =
+let inspect_aexp_nd node aexp mem queries =
+  let eval e = ItvSem.eval (InterCfg.Node.get_pid node) e mem in
+  let make_query = make_query node aexp in
   (match aexp with
     | DerefExp (e, loc) ->
         let v = eval e in
@@ -199,7 +212,9 @@ let check_dz v =
   if Itv.le Itv.zero v then [ (UnProven, None, "Divide by " ^ Itv.to_string v) ]
   else [ (Proven, None, "") ]
 
-let inspect_aexp_dz_with ~eval ~make_query aexp _mem queries =
+let inspect_aexp_dz node aexp mem queries =
+  let eval e = ItvSem.eval (InterCfg.Node.get_pid node) e mem in
+  let make_query = make_query node aexp in
   (match aexp with
     | DivExp (_, e, loc) ->
         let v = eval e in
@@ -210,33 +225,6 @@ let inspect_aexp_dz_with ~eval ~make_query aexp _mem queries =
           lst
     | _ -> [])
   @ queries
-
-(* The same alarm rules consume either CIL expressions or operand values a
-   client computes itself. The callbacks only supply operand values and report
-   metadata; they do not change the checker's status or approximation. *)
-let original_query node exp ~loc ~allocsite ~status ~desc =
-  { node; exp; loc; allocsite; status; desc; src = None }
-
-let copy_length_expression e =
-  Sparrow_cil.BinOp
-    (Sparrow_cil.MinusA, e, Sparrow_cil.mone, Sparrow_cil.intType)
-
-let inspect_aexp_bo node aexp mem queries =
-  let eval e = ItvSem.eval (InterCfg.Node.get_pid node) e mem in
-  inspect_aexp_bo_with ~eval
-    ~eval_lv:(fun lv -> ItvSem.eval_lv (InterCfg.Node.get_pid node) lv mem)
-    ~eval_copy_length:(fun e -> eval (copy_length_expression e))
-    ~make_query:(original_query node aexp) aexp mem queries
-
-let inspect_aexp_nd node aexp mem queries =
-  inspect_aexp_nd_with
-    ~eval:(fun e -> ItvSem.eval (InterCfg.Node.get_pid node) e mem)
-    ~make_query:(original_query node aexp) aexp mem queries
-
-let inspect_aexp_dz node aexp mem queries =
-  inspect_aexp_dz_with
-    ~eval:(fun e -> ItvSem.eval (InterCfg.Node.get_pid node) e mem)
-    ~make_query:(original_query node aexp) aexp mem queries
 
 let machine_gen_code : query -> bool =
  fun q ->

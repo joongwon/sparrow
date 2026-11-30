@@ -12,18 +12,16 @@ open Sparrow_cil
 open IntraCfg
 open Cmd
 
-type ('exp, 'lval) expression =
-  | ArrayExp of 'lval * 'exp * location
-  | DerefExp of 'exp * location
-  | DivExp of 'exp * 'exp * location
-  | Strcpy of 'exp * 'exp * location
-  | Strcat of 'exp * 'exp * location
-  | Strncpy of 'exp * 'exp * 'exp * location
-  | Memcpy of 'exp * 'exp * 'exp * location
-  | Memmove of 'exp * 'exp * 'exp * location
-  | AllocSize of 'exp * location
-
-type t = (Sparrow_cil.exp, Sparrow_cil.lval) expression
+type t =
+  | ArrayExp of lval * exp * location
+  | DerefExp of exp * location
+  | DivExp of exp * exp * location
+  | Strcpy of exp * exp * location
+  | Strcat of exp * exp * location
+  | Strncpy of exp * exp * exp * location
+  | Memcpy of exp * exp * exp * location
+  | Memmove of exp * exp * exp * location
+  | AllocSize of exp * location
 
 let to_string t =
   match t with
@@ -44,18 +42,6 @@ let to_string t =
   | Strcat (e1, e2, _) ->
       "strcat (" ^ CilHelper.s_exp e1 ^ ", " ^ CilHelper.s_exp e2 ^ ")"
   | AllocSize (e, _) -> "alloc (" ^ CilHelper.s_exp e ^ ")"
-
-let location_of = function
-  | ArrayExp (_, _, l)
-  | DerefExp (_, l)
-  | DivExp (_, _, l)
-  | Strcpy (_, _, l)
-  | Strncpy (_, _, _, l)
-  | Memcpy (_, _, _, l)
-  | Memmove (_, _, _, l)
-  | Strcat (_, _, l)
-  | AllocSize (_, l) ->
-      l
 
 (* NOTE: you may use Sparrow_cil.addOffset or Sparrow_cil.addOffsetLval instead of
    add_offset, append_field, and append_index. *)
