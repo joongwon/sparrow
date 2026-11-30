@@ -45,7 +45,6 @@ module Allocsite = struct
 
   let allocsite_of_node : Node.t -> t = fun n -> Internal (n, false)
   let allocsite_of_string : Node.t -> t = fun n -> Internal (n, true)
-  let is_node_allocsite = function Internal (_, false) -> true | _ -> false
   let is_string_allocsite = function Internal (_, true) -> true | _ -> false
   let is_ext_allocsite = function External _ -> true | _ -> false
 

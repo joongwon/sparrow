@@ -91,16 +91,6 @@ let init file =
 let is_undef : InterCfg.pid -> t -> bool =
  fun pid global -> InterCfg.is_undef pid global.icfg
 
-let get_leaf_procs : t -> PowProc.t =
- fun global ->
-  let pids = PowProc.of_list (InterCfg.pidsof global.icfg) in
-  PowProc.fold
-    (fun fid ->
-      if PowProc.cardinal (CallGraph.trans_callees fid global.callgraph) = 1
-      then PowProc.add fid
-      else id)
-    pids PowProc.bot
-
 let to_json : t -> Yojson.Safe.t =
  fun g ->
   `Assoc
@@ -108,6 +98,3 @@ let to_json : t -> Yojson.Safe.t =
       ("callgraph", CallGraph.to_json g.callgraph);
       ("cfgs", InterCfg.to_json g.icfg);
     ]
-
-let print_json : out_channel -> t -> unit =
- fun chan g -> Yojson.Safe.pretty_to_channel chan (to_json g)

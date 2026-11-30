@@ -172,8 +172,6 @@ let pp fmt = function
   | Bot -> Format.fprintf fmt "bot"
   | V (l, u) -> Format.fprintf fmt "[%a, %a]" Integer.pp l Integer.pp u
 
-let to_json : t -> Yojson.Safe.t = fun itv -> `String (to_string itv)
-
 let is_bot : t -> bool = function
   | Bot -> true
   | V (l, u) -> l = PInf || u = MInf || not (Integer.le l u)
@@ -276,11 +274,6 @@ let open_right (x : t) : bool =
 let close_left (x : t) : bool =
   if is_bot x then false else match x with V (Int _, _) -> true | _ -> false
 
-let open_left (x : t) : bool =
-  if is_bot x then false else match x with V (MInf, _) -> true | _ -> false
-
-let is_range (x : t) : bool = not (is_bot x)
-
 let is_const (x : t) : bool =
   match x with V (Int x, Int y) -> x = y | _ -> false
 
@@ -289,22 +282,6 @@ let is_finite (x : t) : bool =
   else match x with V (Int _, Int _) -> true | _ -> false
 
 let is_infinite x = not (is_finite x)
-
-let is_negative (x : t) : bool =
-  if is_bot x then false
-  else
-    match x with V (MInf, _) -> true | V (Int x, Int _) -> x < 0 | _ -> false
-
-let height (x : t) : int =
-  let h_bound = 1000 in
-  if is_bot x then 0
-  else
-    match x with
-    | V (Int l, Int u) -> if u - l + 1 > h_bound then h_bound else u - l + 1
-    | _ -> h_bound
-
-let diff (x : t) : int =
-  if is_bot x then 0 else match x with V (Int l, Int u) -> u - l | _ -> 0
 
 (** {6 Binary/Unary operations for interval} *)
 

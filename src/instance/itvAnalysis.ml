@@ -59,17 +59,6 @@ let () =
 module Table = Analysis.Table
 module Spec = Analysis.Spec
 
-let print_abslocs_info locs =
-  let lvars = BatSet.filter Loc.is_lvar locs in
-  let gvars = BatSet.filter Loc.is_gvar locs in
-  let allocsites = BatSet.filter Loc.is_allocsite locs in
-  let fields = BatSet.filter Loc.is_field locs in
-  prerr_endline ("#abslocs    : " ^ i2s (BatSet.cardinal locs));
-  prerr_endline ("#lvars      : " ^ i2s (BatSet.cardinal lvars));
-  prerr_endline ("#gvars      : " ^ i2s (BatSet.cardinal gvars));
-  prerr_endline ("#allocsites : " ^ i2s (BatSet.cardinal allocsites));
-  prerr_endline ("#fields     : " ^ i2s (BatSet.cardinal fields))
-
 (* **************** *
  * Alarm Inspection *
  * **************** *)
@@ -353,21 +342,6 @@ let generate : Global.t * Table.t * target -> query list =
     nodes ([], 0)
   |> fst
   |> opt (!Options.bugfinder > 0) (unsound_filter global)
-
-let generate_with_mem : Global.t * Mem.t * target -> query list =
- fun (global, mem, target) ->
-  let nodes = InterCfg.nodesof global.icfg in
-  list_fold
-    (fun node ->
-      let cmd = InterCfg.cmdof global.icfg node in
-      let aexps = AlarmExp.collect cmd in
-      if mem = Mem.bot then id (* dead code *)
-      else
-        match target with
-        | BO -> list_fold (fun aexp -> inspect_aexp_bo node aexp mem) aexps
-        | ND -> list_fold (fun aexp -> inspect_aexp_nd node aexp mem) aexps
-        | DZ -> list_fold (fun aexp -> inspect_aexp_dz node aexp mem) aexps)
-    nodes []
 
 (* ********** *
  * Marshaling *

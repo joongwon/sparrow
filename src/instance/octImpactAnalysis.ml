@@ -297,15 +297,6 @@ let filter : query list -> query list -> query list =
       match (iq.status, oq.status) with Proven, _ -> qs | _, _ -> oq :: qs)
     [] itv_queries oct_queries
 
-let diff : query list -> query list -> query list =
- fun itv_queries oct_queries ->
-  List.fold_left2
-    (fun qs iq oq ->
-      match (iq.status, oq.status) with
-      | UnProven, Proven -> oq :: qs
-      | _, _ -> qs)
-    [] itv_queries oct_queries
-
 let print : query list -> query list -> unit =
  fun itv_queries oct_queries ->
   (*  let itv_proven = get itv_queries Proven in1*)

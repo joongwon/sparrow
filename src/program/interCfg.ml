@@ -32,7 +32,6 @@ module Node = struct
   type t = Proc.t * IntraCfg.Node.t [@@deriving compare]
 
   let to_string (pid, node) = pid ^ "-" ^ IntraCfg.Node.to_string node
-  let to_json x = `String (to_string x)
   let make pid node = (pid, node)
   let get_pid (pid, node) = pid
   let get_cfgnode (pid, node) = node
@@ -51,8 +50,6 @@ type t = {
   globals : Sparrow_cil.global list;
   call_edges : (Node.t, ProcSet.t) BatMap.t;
 }
-
-let dummy = { cfgs = BatMap.empty; globals = []; call_edges = BatMap.empty }
 
 let add_call_edge : Node.t -> Proc.t -> t -> t =
  fun call_node pid g ->
@@ -133,8 +130,6 @@ let pidsof : t -> pid list =
  fun g -> BatMap.foldi (fun pid _ acc -> pid :: acc) g.cfgs []
 
 let is_undef : pid -> t -> bool = fun pid g -> not (BatMap.mem pid g.cfgs)
-let is_entry = function _, node -> IntraCfg.is_entry node
-let is_exit = function _, node -> IntraCfg.is_exit node
 
 let is_callnode : node -> t -> bool =
  fun (pid, node) g -> IntraCfg.is_callnode node (cfgof g pid)
@@ -181,18 +176,12 @@ let remove_node : node -> t -> t =
   let intra_cfg = IntraCfg.remove_node intra_node intra_cfg in
   { g with cfgs = BatMap.add pid intra_cfg g.cfgs }
 
-let print : out_channel -> t -> unit =
- fun chan g -> BatMap.iter (fun pid cfg -> IntraCfg.print_dot chan cfg) g.cfgs
-
 let to_json : t -> Yojson.Safe.t =
  fun g ->
   `Assoc
     (BatMap.foldi
        (fun pid cfg json -> (pid, IntraCfg.to_json cfg) :: json)
        g.cfgs [])
-
-let print_json : out_channel -> t -> unit =
- fun chan g -> Yojson.Safe.pretty_to_channel chan (to_json g)
 
 (*
   1. collect all strings in salloc(_,s) of program: S
@@ -264,14 +253,6 @@ let insert_salloc : t -> (string, lval) BatMap.t -> t =
       strmap _G_
   in
   { icfg with cfgs = BatMap.add global_proc _G_with_sallocs icfg.cfgs }
-
-let opt_salloc : t -> t =
- fun icfg ->
-  let strs = collect_strs icfg in
-  let strmap = build_strmap strs in
-  let icfg = replace_salloc icfg strmap in
-  let icfg = insert_salloc icfg strmap in
-  icfg
 
 let optimize_il : t -> t = fun icfg -> icfg |> map_cfgs IntraCfg.optimize
 (*  |> opt_salloc*)

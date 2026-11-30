@@ -35,8 +35,6 @@ type query = {
   desc : string;
 }
 
-let is_unproven : query -> bool = fun q -> q.status = UnProven
-let get_pid : query -> string = fun q -> InterCfg.Node.get_pid q.node
 let get qs status = List.filter (fun q -> q.status = status) qs
 
 let string_of_alarminfo offset size =
@@ -224,26 +222,3 @@ let print global queries =
     ^ i2s (BatSet.cardinal (get_proved_query_point queries)));
   prerr_endline ("#unproven                : " ^ i2s (BatMap.cardinal unproven));
   prerr_endline ("#bot-involved            : " ^ i2s (BatMap.cardinal bot))
-
-let print_raw : bool -> query list -> unit =
- fun summary_only queries ->
-  let unproven = List.filter (fun x -> x.status = UnProven) queries in
-  let botalarm = List.filter (fun x -> x.status = BotAlarm) queries in
-  prerr_newline ();
-  prerr_endline ("= " ^ "Alarms" ^ "=");
-  List.iteri
-    (fun k q ->
-      prerr_string (string_of_int (k + 1) ^ ". ");
-      prerr_string ("  " ^ AlarmExp.to_string q.exp ^ " @");
-      prerr_string (InterCfg.Node.to_string q.node);
-      prerr_string "  ";
-      prerr_string (CilHelper.s_location q.loc);
-      prerr_endline (":  " ^ q.desc))
-    (sort_queries unproven);
-  prerr_endline "";
-  prerr_endline ("#queries                 : " ^ i2s (List.length queries));
-  prerr_endline
-    ("#proven                  : "
-    ^ i2s (BatSet.cardinal (get_proved_query_point queries)));
-  prerr_endline ("#unproven                : " ^ i2s (List.length unproven));
-  prerr_endline ("#bot-involved            : " ^ i2s (List.length botalarm))

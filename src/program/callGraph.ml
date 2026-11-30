@@ -32,7 +32,6 @@ module G = struct
   let succ g pid = try succ g pid with _ -> []
 end
 
-module SCC = Graph.Components.Make (G)
 module Oper = Graph.Oper.I (G)
 
 type t = { graph : G.t; trans_calls : G.t }

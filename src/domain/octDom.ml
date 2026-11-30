@@ -89,22 +89,12 @@ module PackConf = struct
           mem pack)
       itvinputof Pack.bot
 
-  let fullpack itvinputof = get_all_octlocs itvinputof |> singleton
-
   let make : ItvDom.Table.t -> t -> t =
    fun itvinputof packs ->
     let all_octlocs = get_all_octlocs itvinputof in
     let relational = fold PowOctLoc.union packs PowOctLoc.empty in
     let non_relational = PowOctLoc.diff all_octlocs relational in
     PowOctLoc.fold (fun x -> add (PowOctLoc.singleton x)) non_relational packs
-
-  let print packconf =
-    BatSet.iter
-      (fun s ->
-        prerr_string "{";
-        Pack.iter (fun x -> prerr_string (OctLoc.to_string x ^ ", ")) s;
-        prerr_string "}, ")
-      packconf
 
   let print_info packconf =
     let total = cardinal packconf in
@@ -130,8 +120,6 @@ module PackConf = struct
       packconf
 end
 
-type packconf = PackConf.t
-
 module Octagon = struct
   type t = V of oct | Bot
   and oct = Oct.t Abstract1.t
@@ -146,8 +134,6 @@ module Octagon = struct
       Environment.make (Array.of_list (List.map Apron.Var.of_string l)) [||]
     in
     V (Abstract1.top man env)
-
-  let is_bot x = function Bot -> true | _ -> false
 
   let le : t -> t -> bool =
    fun x y ->
@@ -212,11 +198,6 @@ module Octagon = struct
 
   let pp fmt x = Format.fprintf fmt "%s" (to_string x)
 
-  let bound_variable o v =
-    match o with
-    | Bot -> Apron.Interval.bottom
-    | V o -> Abstract1.bound_variable man o v
-
   let interval_to_itv i =
     let f scalar =
       match Scalar.is_infty scalar with
@@ -249,8 +230,6 @@ module Octagon = struct
 
   let itv_of_expr : Texpr1.expr -> t -> Itv.t =
    fun exp oct -> interval_to_itv (bound_texpr oct exp)
-
-  let to_json x = Yojson.Safe.(`String "") (* TODO *)
 
   let set : OctLoc.t -> Texpr1.expr -> t -> t =
    fun lv texpr oct ->
@@ -306,8 +285,6 @@ module Mem = struct
 
   let top packconf =
     PackConf.fold (fun pack -> add pack (Octagon.top pack)) packconf bot
-
-  let init = top
 
   let to_string : t -> string =
    fun x ->

@@ -15,8 +15,6 @@ module Val = struct
   include ProdDom.Make5 (Itv) (PowLoc) (ArrayBlk) (StructBlk) (PowProc)
 
   let null = (Itv.bot, PowLoc.null, ArrayBlk.bot, StructBlk.bot, PowProc.bot)
-  let is_itv (i, _, _, _, _) = not (Itv.is_bot i)
-  let is_array (_, _, a, _, _) = not (ArrayBlk.is_empty a)
   let make (i, p, a, s, proc) = (i, p, a, s, proc)
   let itv_of_val : t -> Itv.t = fst
   let pow_loc_of_val : t -> PowLoc.t = snd

@@ -26,7 +26,6 @@ module AccessSem = struct
     Dom.return_access ()
 end
 
-module AccessAnalysis = AccessAnalysis.Make (AccessSem)
 module Access = ItvSem.Dom.Access
 
 type lib = string

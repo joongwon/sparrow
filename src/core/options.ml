@@ -59,9 +59,6 @@ let widen_thresholds_of_string s =
         | None -> raise (Arg.Bad ("-widen_thresholds: not an integer: " ^ part)))
     |> BatSet.of_list
 
-let string_of_widen_thresholds set =
-  String.concat "," (List.map string_of_int (BatSet.to_list set))
-
 let profile = ref false
 let scaffold = ref true
 

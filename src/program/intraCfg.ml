@@ -125,7 +125,6 @@ type cmd = Cmd.t
 
 module G = Graph.Persistent.Digraph.ConcreteBidirectional (Node)
 module Merge = Graph.Merge.P (G)
-module Topo = Graph.Topological.Make (G)
 module Scc = Graph.Components.Make (G)
 
 module GDom = struct
@@ -142,7 +141,6 @@ module GDom = struct
   let iter_succ = G.iter_succ
   let nb_vertex = G.nb_vertex
   let add_edge g a b = G.add_edge g a b
-  let create : ?size:int -> unit -> t = fun ?size:int () -> G.empty
 end
 
 module Dom = Graph.Dominator.Make_graph (GDom)
@@ -575,9 +573,6 @@ and generate_allocs_field :
           generate_allocs_field t lv fd term g
       | _ -> generate_allocs_field t lv fd entry g
       end
-
-and get_base_type typ =
-  match typ with TArray (t, _, _) | TPtr (t, _) -> get_base_type t | _ -> typ
 
 let rec generate_allocs :
     Sparrow_cil.fundec -> Sparrow_cil.varinfo list -> node -> t -> node * t =

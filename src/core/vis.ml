@@ -71,34 +71,6 @@ let dump_dug :
         l)
     l
 
-let dump_cfgs : Json.t -> unit =
- fun json ->
-  match json with
-  | `Assoc l ->
-      List.iter
-        (fun (pid, cfg) ->
-          let dot = pid ^ ".dot" in
-          let chan = open_out dot in
-          fprintf chan "digraph %s {\n" pid;
-          fprintf chan "{\n";
-          fprintf chan "node [shape=box]\n";
-          (match cfg with
-          | `Assoc [ (_, `Assoc nodes); (_, `List edges) ] ->
-              dump_nodes chan nodes;
-              dump_edges chan edges
-          | _ -> raise (Failure "error"));
-          fprintf chan "}\n";
-          close_out chan;
-          let _ =
-            Unix.create_process "dot"
-              [| "dot"; "-Tsvg"; "-o" ^ pid ^ ".svg"; dot |]
-              Unix.stdin Unix.stdout Unix.stderr
-          in
-          let _ = Unix.wait () in
-          ())
-        l
-  | _ -> raise (Failure "Invalid Json.t format")
-
 let dump_cfgs_with_dug : Json.t -> (string * string, string) BatMap.t -> unit =
  fun json dug ->
   match json with

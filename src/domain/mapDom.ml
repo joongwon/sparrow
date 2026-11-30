@@ -603,10 +603,6 @@ module MakeLAT (A : AbsDom.SET) (B : AbsDom.CPO) = struct
     | V m -> MapCPO.exists f m
     | Top -> raise (Failure "Error: for_all")
 
-  let bindings = function
-    | V m -> MapCPO.bindings m
-    | Top -> raise (Failure "Error: bindings")
-
   let le_small_big : t -> t -> bool =
    fun small_x big_y ->
     let le_a_map k v acc = acc && B.le v (find k big_y) in

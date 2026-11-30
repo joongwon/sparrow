@@ -133,57 +133,6 @@ let empty_feature =
     used_inside_loops = PowLoc.empty;
   }
 
-let prerr_feature feature =
-  let l2s locs = PowLoc.to_string locs in
-  prerr_endline "== features for variable ranking ==";
-  prerr_endline ("gvars : " ^ l2s feature.gvars);
-  prerr_endline ("lvars : " ^ l2s feature.lvars);
-  prerr_endline ("fields : " ^ l2s feature.fields);
-  prerr_endline ("ptr_type : " ^ l2s feature.ptr_type);
-  prerr_endline ("allocsites : " ^ l2s feature.allocsites);
-  prerr_endline ("static_array : " ^ l2s feature.static_array);
-  prerr_endline ("ext_allocsites : " ^ l2s feature.ext_allocsites);
-  prerr_endline ("single_def : " ^ l2s feature.single_defs);
-  prerr_endline ("assigned_const : " ^ l2s feature.assign_const);
-  prerr_endline ("assigned_sizeof : " ^ l2s feature.assign_sizeof);
-  prerr_endline ("prune_simple : " ^ l2s feature.prune_simple);
-  prerr_endline ("prune_const : " ^ l2s feature.prune_by_const);
-  prerr_endline ("prune_var : " ^ l2s feature.prune_by_var);
-  prerr_endline ("prune_not : " ^ l2s feature.prune_by_not);
-  prerr_endline ("pass_to_alloc : " ^ l2s feature.pass_to_alloc);
-  prerr_endline ("pass_to_alloc2 : " ^ l2s feature.pass_to_alloc2);
-  prerr_endline ("pass_to_alloc_clos : " ^ l2s feature.pass_to_alloc_clos);
-  prerr_endline ("pass_to_realloc : " ^ l2s feature.pass_to_realloc);
-  prerr_endline ("pass_to_realloc2 : " ^ l2s feature.pass_to_realloc2);
-  prerr_endline ("pass_to_realloc_clos : " ^ l2s feature.pass_to_realloc_clos);
-  prerr_endline ("pass_to_buf : " ^ l2s feature.pass_to_buf);
-  prerr_endline ("return_from_alloc : " ^ l2s feature.return_from_alloc);
-  prerr_endline ("return_from_alloc2 : " ^ l2s feature.return_from_alloc2);
-  prerr_endline
-    ("return_from_alloc_clos : " ^ l2s feature.return_from_alloc_clos);
-  prerr_endline ("return_from_realloc : " ^ l2s feature.return_from_realloc);
-  prerr_endline ("return_from_realloc2 : " ^ l2s feature.return_from_realloc2);
-  prerr_endline
-    ("return_from_realloc_clos : " ^ l2s feature.return_from_realloc_clos);
-  prerr_endline ("inc_itself_by_one : " ^ l2s feature.inc_itself_by_one);
-  prerr_endline ("incptr_itself_by_one : " ^ l2s feature.incptr_itself_by_one);
-  prerr_endline ("inc_itself_by_const : " ^ l2s feature.inc_itself_by_const);
-  prerr_endline
-    ("incptr_itself_by_const : " ^ l2s feature.incptr_itself_by_const);
-  prerr_endline ("mul_itself_by_const : " ^ l2s feature.mul_itself_by_const);
-  prerr_endline ("mul_itself_by_var : " ^ l2s feature.mul_itself_by_var);
-  prerr_endline ("dec_itself : " ^ l2s feature.dec_itself);
-  prerr_endline ("inc : " ^ l2s feature.inc);
-  prerr_endline ("inc_by_var : " ^ l2s feature.inc_itself_by_var);
-  prerr_endline ("dec : " ^ l2s feature.dec);
-  prerr_endline ("used_as_array_index : " ^ l2s feature.used_as_array_index);
-  prerr_endline ("used_as_array_buf : " ^ l2s feature.used_as_array_buf);
-  prerr_endline ("mod_in_rec_fun : " ^ l2s feature.mod_in_rec_fun);
-  prerr_endline ("lvars_in_G : " ^ l2s feature.lvars_in_G);
-  prerr_endline ("returned_from_ext_fun : " ^ l2s feature.return_from_ext_fun);
-  prerr_endline ("mod_inside_loops : " ^ l2s feature.mod_inside_loops);
-  prerr_endline ("used_inside_loops : " ^ l2s feature.used_inside_loops)
-
 (* simplify expressions:
    1. remove casts
    2. remove coefficients
@@ -302,11 +251,6 @@ let is_inc (lv, e) =
 let is_dec (lv, e) =
   match (lv, e) with
   | (Var x, NoOffset), BinOp (MinusA, _, _, _) -> true
-  | _ -> false
-
-let is_mul (lv, e) =
-  match (lv, e) with
-  | (Var x, NoOffset), BinOp (Mult, _, _, _) -> true
   | _ -> false
 
 let is_proc_G loc =

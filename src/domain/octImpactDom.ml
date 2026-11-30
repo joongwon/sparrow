@@ -46,30 +46,7 @@ module AbsOct = struct
   let top = V (G.empty, PowOctLoc.bot, PowOctLoc.bot)
   let fold f g a = match g with Bot -> a | V (g, _, _) -> G.fold_edges f g a
   let is_defined x = function Bot -> false | V (_, _, d) -> PowOctLoc.mem x d
-
-  let closure = function
-    | Bot -> bot
-    | V (g, c, d) ->
-        let path_checker = Check.create g in
-        V
-          ( G.fold_vertex
-              (fun s g ->
-                G.fold_vertex
-                  (fun d g ->
-                    if s = d then g
-                    else if Check.check_path path_checker s d then
-                      G.add_edge g s d
-                    else g)
-                  g g)
-              g g,
-            c,
-            d )
-
   let cardinal = function Bot -> -1 | V (g, _, _) -> G.nb_edges g
-
-  let remove x y = function
-    | Bot -> bot
-    | V (g, c, d) -> V (G.remove_edge g x y, c, d)
 
   (* idx - size <= * *)
   let check : OctLoc.t -> OctLoc.t -> t -> bool =
@@ -79,17 +56,6 @@ module AbsOct = struct
     | V (g, _, _) ->
         let path_checker = Check.create g in
         Check.check_path path_checker size idx
-
-  let get_pack idx size = function
-    | Bot -> None
-    | V (o, c, _) -> (
-        try
-          let e, _ = D.shortest_path o size idx in
-          Some
-            (List.fold_left
-               (fun s e -> s |> Pack.add (G.E.src e) |> Pack.add (G.E.dst e))
-               Pack.bot e)
-        with _ -> None)
 
   (* x := c *)
   let set_const x = function
@@ -136,7 +102,6 @@ module AbsOct = struct
         else V (g, c, d)
 
   let weak_assume x y = id
-  let equal = ( = )
 
   let le x y =
     match (x, y) with
@@ -190,7 +155,6 @@ module AbsOct = struct
   let compare = compare
   let widen = join
   let narrow = meet
-  let is_empty x = x = bot
 
   let to_string = function
     | Bot -> "bot"

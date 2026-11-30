@@ -212,14 +212,6 @@ let pow_loc_of_array : t -> PowLoc.t =
   let pow_loc_of_allocsite k _ acc = PowLoc.add (Loc.of_allocsite k) acc in
   foldi pow_loc_of_allocsite array PowLoc.bot
 
-let struct_of_array a =
-  foldi
-    (fun k v ->
-      if PowStruct.bot <> v.ArrInfo.structure then
-        PowLoc.add (Loc.of_allocsite k)
-      else id)
-    a PowLoc.bot
-
 let append_field : t -> Sparrow_cil.fieldinfo -> PowLoc.t =
  fun s f ->
   foldi

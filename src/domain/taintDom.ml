@@ -79,7 +79,6 @@ module Val = struct
       user_input = UserInput.meet x.user_input y.user_input;
     }
 
-  let is_bot x = x = bot
   let widen = join
   let narrow = meet
 
@@ -104,5 +103,3 @@ module Mem = struct
   let weak_update : PowLoc.t -> Val.t -> t -> t =
    fun locs v mem -> PowLoc.fold (fun x -> weak_add x v) locs mem
 end
-
-module Table = MapDom.MakeCPO (Node) (Mem)

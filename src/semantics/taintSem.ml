@@ -10,7 +10,6 @@ open BatTuple
 open TaintDom
 open ApiSem
 module Dom = TaintDom.Mem
-module Access = Dom.Access
 module Spec = Spec.Make (Dom)
 
 let can_strong_update mode global lvs =

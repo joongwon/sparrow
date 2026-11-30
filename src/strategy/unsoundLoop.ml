@@ -24,8 +24,6 @@ module AccessSem = struct
     Dom.return_access ()
 end
 
-module AccessAnalysis = AccessAnalysis.Make (AccessSem)
-module Analysis = SparseAnalysis.Make (ItvSem)
 module Access = ItvSem.Dom.Access
 
 type loop = string
