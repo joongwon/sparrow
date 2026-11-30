@@ -63,9 +63,6 @@ module Loc : sig
   val is_local_of : Proc.t -> t -> bool
   val get_proc : t -> Proc.t
   val typ : t -> Sparrow_cil.typ option
-
-  (* bytes equal iff the types' signatures are equal (a field's type key) *)
-  val type_key : Sparrow_cil.typ -> string
 end
 
 module PowLoc : sig

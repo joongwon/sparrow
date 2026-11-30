@@ -11,17 +11,6 @@
 open AbsDom
 (** Product domain *)
 
-module Make
-    (A : CPO)
-    (B : CPO) : sig
-  include AbsDom.CPO
-
-  val make : A.t -> B.t -> t
-  val fst : t -> A.t
-  val snd : t -> B.t
-end
-with type t = A.t * B.t
-
 module Make5
     (A : CPO)
     (B : CPO)

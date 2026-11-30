@@ -101,16 +101,12 @@ module Mem = struct
   let add k v m = add k (normalize_store_value k v) m
   let weak_add k v m = weak_add k (normalize_store_value k v) m
 
-  let lookup_from ~observed locs payload =
-    if eq observed bot then Val.bot
+  let lookup : PowLoc.t -> t -> Val.t =
+   fun locs mem ->
+    if eq mem bot then Val.bot
     else
-      let find_join loc acc =
-        observe_read loc observed;
-        Val.join acc (find_unobserved loc payload)
-      in
+      let find_join loc acc = Val.join acc (find loc mem) in
       PowLoc.fold find_join locs Val.bot
-
-  let lookup locs mem = lookup_from ~observed:mem locs mem
 
   let strong_update : PowLoc.t -> Val.t -> t -> t =
    fun locs v mem -> PowLoc.fold (fun x -> add x v) locs mem

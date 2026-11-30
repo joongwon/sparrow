@@ -19,8 +19,6 @@ module type CPO = sig
   module B : AbsDom.CPO
   module PowA : PowDom.CPO with type elt = A.t
 
-  (* reset this instance's value hash-cons table; see mapDom.mli *)
-  val clear_b_table : unit -> unit
   val empty : t
   val is_empty : t -> bool
   val find : A.t -> t -> B.t
@@ -91,7 +89,7 @@ module MakeCPO (A : AbsDom.SET) (B : AbsDom.CPO) = struct
 
   (* The layout of [Stdlib.Map.Make(_).t], which [BatMap.Make] includes:
      [Empty | Node of {l; v; d; r; h}].  Batteries reads the same layout
-     through its own [%identity] casts; [check_map_layout] re-reads it. *)
+     through its own [%identity] casts; the layout check above re-reads it. *)
   external tree_of_map : t -> (A.t, B.t) map_tree = "%identity"
 
   let key = HashconsKey.find A.compare
@@ -149,10 +147,6 @@ module MakeCPO (A : AbsDom.SET) (B : AbsDom.CPO) = struct
      structural lookup could walk them forever. *)
   let b_table = HashconsKey.create value
   let b_hashcons (v : B.t) : B.t = HashconsKey.intern b_table v
-
-  (* drop the accumulated hash-cons table; sound (values are immutable and stay
-     valid), only loses cross-solve sharing.  See mapDom.mli. *)
-  let clear_b_table () = HashconsKey.clear b_table
 
   let to_string : t -> string =
    fun x ->
@@ -476,7 +470,6 @@ module MakeLAT (A : AbsDom.SET) (B : AbsDom.CPO) = struct
 
   let bot = V MapCPO.bot
   let top = Top
-  let clear_b_table () = MapCPO.clear_b_table ()
 
   let () =
     let map = HashconsKey.find MapCPO.compare in

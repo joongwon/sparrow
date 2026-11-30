@@ -41,4 +41,3 @@ type 'a table
 
 val create : 'a t -> 'a table
 val intern : 'a table -> 'a -> 'a
-val clear : 'a table -> unit

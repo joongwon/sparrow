@@ -44,7 +44,6 @@ let without f =
       raise e
 
 let set locations = current := locations
-let locations () = !current
 
 let compute ~(memory : ItvDom.Mem.t) ~(calls : (string list * PowLoc.t) list)
     ~(recursive_locals : (string * PowLoc.t) list) =

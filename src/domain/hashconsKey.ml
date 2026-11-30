@@ -23,11 +23,7 @@ let find (compare : 'a -> 'a -> int) : 'a t =
 
 let mix h x = h * 0x01000193 lxor x land max_int
 
-type 'a table = {
-  lookup : 'a -> 'a option;
-  add : 'a -> unit;
-  reset : unit -> unit;
-}
+type 'a table = { lookup : 'a -> 'a option; add : 'a -> unit }
 
 let create (type a) (rep : a t) : a table =
   let module H = Hashtbl.Make (struct
@@ -37,11 +33,7 @@ let create (type a) (rep : a t) : a table =
     let hash = rep.hash
   end) in
   let table = H.create 251 in
-  {
-    lookup = H.find_opt table;
-    add = (fun x -> H.add table x x);
-    reset = (fun () -> H.reset table);
-  }
+  { lookup = H.find_opt table; add = (fun x -> H.add table x x) }
 
 let intern table x =
   match table.lookup x with
@@ -49,5 +41,3 @@ let intern table x =
   | None ->
       table.add x;
       x
-
-let clear table = table.reset ()

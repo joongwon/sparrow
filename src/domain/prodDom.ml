@@ -13,43 +13,6 @@ open AbsDom
 
 open Vocab
 
-module Make (A : CPO) (B : CPO) = struct
-  type t = A.t * B.t [@@deriving compare]
-
-  (* Representation identity (HashconsKey): componentwise. *)
-  let () =
-    let a = HashconsKey.find A.compare and b = HashconsKey.find B.compare in
-    HashconsKey.register compare
-      {
-        HashconsKey.equal =
-          (fun ((a1, b1) as x) ((a2, b2) as y) ->
-            x == y || (a.HashconsKey.equal a1 a2 && b.HashconsKey.equal b1 b2));
-        hash =
-          (fun (a1, b1) ->
-            HashconsKey.mix (a.HashconsKey.hash a1) (b.HashconsKey.hash b1));
-      }
-
-  let make a b = (a, b)
-  let fst (a, _) = a
-  let snd (_, b) = b
-
-  let le ((a1, b1) as x) ((a2, b2) as y) =
-    if x == y then true else A.le a1 a2 && B.le b1 b2
-
-  let eq ((a1, b1) as x) ((a2, b2) as y) =
-    if x == y then true else A.eq a1 a2 && B.eq b1 b2
-
-  let join ((a1, b1) as x) ((a2, b2) as y) =
-    if x == y then y else (A.join a1 a2, B.join b1 b2)
-
-  let meet (a1, b1) (a2, b2) = (A.meet a1 a2, B.meet b1 b2)
-  let widen (a1, b1) (a2, b2) = (A.widen a1 a2, B.widen b1 b2)
-  let narrow (a1, b1) (a2, b2) = (A.narrow a1 a2, B.narrow b1 b2)
-  let bot = (A.bot, B.bot)
-  let to_string x = "(" ^ A.to_string (fst x) ^ ", " ^ B.to_string (snd x) ^ ")"
-  let pp fmt (a, b) = Format.fprintf fmt "(%a, %a)" A.pp a B.pp b
-end
-
 module Make5 (A : CPO) (B : CPO) (C : CPO) (D : CPO) (E : CPO) = struct
   type t = A.t * B.t * C.t * D.t * E.t [@@deriving compare]
 

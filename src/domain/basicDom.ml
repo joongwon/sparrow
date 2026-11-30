@@ -275,21 +275,6 @@ module Loc = struct
     | GVar (_, t) | LVar (_, _, t) | Field (_, _, t) -> Some t
     | _ -> None
 
-  (* The identity of a type as [compare] sees it on a field: its signature
-     marshaled without sharing (acyclic: composites by name, attribute types
-     as signatures; no floats), in hex, so two types have equal keys iff
-     [Stdlib.compare] of their signatures is 0. *)
-  let type_key t =
-    let raw =
-      Marshal.to_string (Sparrow_cil.typeSig t) [ Marshal.No_sharing ]
-    in
-    let digits = "0123456789abcdef" in
-    String.init
-      (2 * String.length raw)
-      (fun i ->
-        let c = Char.code raw.[i / 2] in
-        digits.[if i land 1 = 0 then c lsr 4 else c land 15])
-
   let rec to_string = function
     | GVar (g, _) -> g
     | LVar (p, x, _) -> "(" ^ Proc.to_string p ^ "," ^ x ^ ")"

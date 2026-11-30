@@ -95,7 +95,7 @@ module MakeCPO (A : SET) = struct
 
   (* The layout of [Stdlib.Set.Make(_).t], which [BatSet.Make] includes:
      [Empty | Node of {l; v; r; h}].  Batteries reads the same layout through
-     its own [%identity] casts; [check_tree_layout] re-reads it at start-up. *)
+     its own [%identity] casts; the layout check above re-reads it at start-up. *)
   external tree_of_set : t -> elt set_tree = "%identity"
 
   let element = HashconsKey.find A.compare
@@ -208,23 +208,6 @@ module MakeLAT (A : SET) = struct
 
   type t = V of PowCPO.t | Top [@@deriving compare]
   type elt = A.t
-
-  let () =
-    let set = HashconsKey.find PowCPO.compare in
-    HashconsKey.register compare
-      {
-        HashconsKey.equal =
-          (fun x y ->
-            x == y
-            ||
-            match (x, y) with
-            | V x, V y -> set.HashconsKey.equal x y
-            | Top, Top -> true
-            | _, _ -> false);
-        hash = (function V x -> set.HashconsKey.hash x | Top -> 1);
-      }
-
-  exception Error
 
   let to_string = function Top -> "top" | V x -> PowCPO.to_string x
 
