@@ -11,7 +11,7 @@
   (pps ppx_compare ppx_deriving.std))
  (flags :standard -w -7-27-32-33-34-38-39-9)
  (modules
-  (:standard \ main vis server serverPage))
+  (:standard \ main vis server serverPage sparch sparchAnalysis))
  (modules_without_implementation absDom absSem))
 
 (executables
@@ -28,3 +28,10 @@
    findlib.internal findlib.dynload dynlink)
  (flags :standard -w -7-27-32-33-34-38-39-9)
  (modules server serverPage))
+
+(executable
+ (name sparch)
+ (public_name sparch)
+ (libraries sparrow_lib findlib findlib.internal findlib.dynload dynlink)
+ (flags :standard -w -7-27-32-33-34-38-39-9)
+ (modules sparch sparchAnalysis))
