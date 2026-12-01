@@ -15,24 +15,9 @@ open InterCfg
 
 module G = struct
   include Graph.Imperative.Digraph.Concrete (BasicDom.Proc)
-  module PredHash = Hashtbl.Make (BasicDom.Proc)
-
-  let pred_hash = PredHash.create 10000
-
-  let add_edge g s d =
-    let old_pred = try PredHash.find pred_hash d with _ -> PowProc.empty in
-    let new_pred = PowProc.add s old_pred in
-    PredHash.replace pred_hash d new_pred;
-    add_edge g s d
-
-  let fold_pred f g v a =
-    let preds = try PredHash.find pred_hash v with _ -> PowProc.empty in
-    PowProc.fold f preds a
 
   let succ g pid = try succ g pid with _ -> []
 end
-
-module Oper = Graph.Oper.I (G)
 
 type t = { graph : G.t; trans_calls : G.t }
 
@@ -49,10 +34,41 @@ let callees : BasicDom.Proc.t -> t -> PowProc.t =
 let trans_callees : BasicDom.Proc.t -> t -> PowProc.t =
  fun pid g -> G.succ g.trans_calls pid |> PowProc.of_list
 
+module Scc = Graph.Components.Make (G)
+
+(* The transitive closure (paths of length >= 1) by the strongly connected
+   components: the components are numbered so that an arc goes to a component
+   of no greater number, so a component's reach is complete before any
+   component that calls into it. The reach of a component is the targets of
+   its arcs and the reach of the components they lead to; every member of a
+   component has the component's reach (a member of a cyclic component is the
+   target of an arc inside it). *)
+let closure graph =
+  let n, comp = Scc.scc graph in
+  let members = Array.make n [] in
+  G.iter_vertex (fun v -> members.(comp v) <- v :: members.(comp v)) graph;
+  let reach = Array.make n PowProc.empty in
+  for c = 0 to n - 1 do
+    reach.(c) <-
+      List.fold_left
+        (fun acc u ->
+          List.fold_left
+            (fun acc w ->
+              let acc = PowProc.add w acc in
+              if comp w = c then acc else PowProc.union reach.(comp w) acc)
+            acc (G.succ graph u))
+        PowProc.empty members.(c)
+  done;
+  let trans = G.create ~size:(G.nb_vertex graph) () in
+  G.iter_vertex
+    (fun u ->
+      G.add_vertex trans u;
+      PowProc.iter (fun w -> G.add_edge trans u w) reach.(comp u))
+    graph;
+  trans
+
 let compute_trans_calls : t -> t =
- fun callgraph ->
-  let trans_calls = Oper.transitive_closure callgraph.graph in
-  { callgraph with trans_calls }
+ fun callgraph -> { callgraph with trans_calls = closure callgraph.graph }
 
 let is_rec : t -> InterCfg.pid -> bool =
  fun callgraph pid ->
