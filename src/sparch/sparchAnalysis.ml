@@ -3,7 +3,7 @@
    analysis framework for C.
 
    The abstract semantics is that of "A New Abstract Semantics for Sparrow"
-   (sparrow-sem-v3, revision 3ec4c24), on the IR of Sparch (IrProgram):
+   (sparrow-sem-v3, revision 2d59762), on the IR of Sparch (IrProgram):
 
    - Smashed locations [Loc]: roots (globals [x], locals [x_f], return
      variables [ret_f], allocation sites [a]) extended by fields and [[*]].
@@ -22,11 +22,9 @@
      over the activations that reach [r], it is the global dump at [r].
    - Calls: the call node binds the formals of its callees, joined over them
      (weakly when there are several), and the return-to node assigns [ret_g]
-     of every callee [g] to the return locations.  A library function is a
-     function whose body returns any value of its type (IrCfg.Cretany), by
-     type: any integer, null or a pointer to a fresh uninitialized block of
-     the pointee type (one allocation site [Lib] per node and type), or any
-     function of the type.
+     of every callee [g] to the return locations.  A library function has a
+     synthetic body (IrCfg.library) of ordinary commands and [lv := any],
+     which stores any integer.
    - An allocation may fail: its value is also null.
    - The call and return edges are those of the pre-analysis's call graph (a
      sound static call graph, which the document allows), not enabled by
@@ -62,7 +60,6 @@ module Loc = struct
     | LVar of InterCfg.pid * string
     | Ret of InterCfg.pid
     | Site of Node.t
-    | Lib of Node.t * string (* the block of a type a library result points to *)
     | Lit of Node.t * string (* a string literal at a node *)
     | Reach
     | Dump of Node.t
@@ -76,7 +73,7 @@ module Loc = struct
 
   (* the number of slots *)
   let rec slots = function
-    | Root (Site _ | Lib _) -> 1
+    | Root (Site _) -> 1
     | Root _ -> 0
     | Field (l, _, _) -> slots l
     | Elem l -> slots l + 1
@@ -86,7 +83,6 @@ module Loc = struct
     | LVar (p, x) -> p ^ ":" ^ x
     | Ret p -> p ^ ":@ret"
     | Site n -> "@" ^ Node.to_string n
-    | Lib (n, t) -> "@" ^ Node.to_string n ^ "<" ^ t ^ ">"
     | Lit (n, str) -> Printf.sprintf "%S@%s" str (Node.to_string n)
     | Reach -> "@reach"
     | Dump n -> "@dump" ^ Node.to_string n
@@ -328,20 +324,6 @@ let rec sp typ =
   | TVoid _ | TFun _ -> []
   | _ -> [ [] ]
 
-(* Smashed scalar paths with their scalar types *)
-let rec sp_typed typ =
-  match unrollType typ with
-  | TComp (ci, _) ->
-      List.concat_map
-        (fun fi ->
-          List.map
-            (fun (p, t) -> (F (ci.cname, fi.fname) :: p, t))
-            (sp_typed fi.ftype))
-        ci.cfields
-  | TArray (t, _, _) -> List.map (fun (p, t) -> (E :: p, t)) (sp_typed t)
-  | TVoid _ | TFun _ -> []
-  | t -> [ ([], t) ]
-
 let is_scalar typ =
   match unrollType typ with
   | TComp _ | TArray _ | TVoid _ | TFun _ -> false
@@ -351,33 +333,6 @@ let is_object typ =
   match unrollType typ with TVoid _ | TFun _ -> false | _ -> true
 
 let is_fun t = match unrollType t with TFun _ -> true | _ -> false
-
-(* The functions of the program of a function type *)
-let functions_of_type =
-  let cache = ref (None, Hashtbl.create 1) in
-  fun (program : IrProgram.t) typ ->
-    let table =
-      match !cache with
-      | Some cfgs, table when cfgs == program.cfgs -> table
-      | _ ->
-          let table = Hashtbl.create 256 in
-          List.iter
-            (fun g ->
-              if g <> IrProgram.global_proc then
-                let s =
-                  typeSigWithAttrs (fun _ -> [])
-                    (IrProgram.fundecof program g).svar.vtype
-                in
-                Hashtbl.replace table s
-                  (PowProc.add g
-                     (Option.value (Hashtbl.find_opt table s) ~default:PowProc.empty)))
-            (IrProgram.pidsof program);
-          cache := (Some program.cfgs, table);
-          table
-    in
-    Option.value
-      (Hashtbl.find_opt table (typeSigWithAttrs (fun _ -> []) typ))
-      ~default:PowProc.empty
 
 let rtype program g =
   match (IrProgram.fundecof program g).svar.vtype with
@@ -413,6 +368,7 @@ let literals program =
           lval lv;
           exp e
       | IrCfg.Cmd.Cassume (e, _) | IrCfg.Cmd.Creturn (Some e, _) -> exp e
+      | IrCfg.Cmd.Cany (lv, _) -> lval lv
       | IrCfg.Cmd.Ccall (lvo, f, args, _) ->
           Option.iter lval lvo;
           exp f;
@@ -462,22 +418,6 @@ module Sem = struct
     | TArray _ -> Val.of_ptr (Ptr.decay ptr)
     | TVoid _ | TFun _ -> Val.bot
     | _ -> Ptr.fold_keys (fun l v -> Val.join (find l mem) v) ptr Val.bot
-
-  (* any value of the scalar type [t] returned by a library function at the
-     node: any integer; null or a pointer to index 0 of a fresh block of the
-     pointee type (of int for void), of any size; any function of the type *)
-  let any ctx t =
-    match unrollType t with
-    | TPtr (pt, _) when is_fun pt ->
-        Val.of_fn (functions_of_type ctx.global pt)
-    | TPtr (pt, _) ->
-        let pt = if isVoidType pt then intType else pt in
-        let blk =
-          Loc.Elem (Loc.Root (Loc.Lib (ctx.node, CilHelper.s_type pt)))
-        in
-        { (Val.of_ptr (Ptr.singleton blk [ Itv.pos; Itv.zero ])) with
-          int = Itv.zero }
-    | _ -> Val.of_int Itv.top
 
   let ints f a b = Val.of_int (f a.Val.int b.Val.int)
 
@@ -569,7 +509,7 @@ module Sem = struct
         match Loc.root l with
         | Loc.GVar _ | Loc.Ret _ | Loc.Reach | Loc.Dump _ -> true
         | Loc.LVar (p, _) -> not (IrProgram.is_rec p ctx.global)
-        | Loc.Site _ | Loc.Lib _ | Loc.Lit _ -> false)
+        | Loc.Site _ | Loc.Lit _ -> false)
     | _ -> false
 
   (* The updates of storing a value of type [typ] to [ptr]: [src path] is
@@ -802,13 +742,8 @@ module Sem = struct
     | IrCfg.Cmd.Creturn (Some e, _) ->
         let t = rtype ctx.global ctx.pid in
         store ctx (Ptr.var (Loc.ret ctx.pid)) t (eval ctx e mem) mem
-    | IrCfg.Cmd.Cretany (t, _) ->
-        (* any value of its type at every scalar part of the return variable,
-           which it overwrites whole: strongly, even under [*] *)
-        List.fold_left
-          (fun mem (p, t) ->
-            update ctx (extend (Loc.ret ctx.pid) p) (any ctx t) mem)
-          mem (sp_typed t)
+    | IrCfg.Cmd.Cany (lv, _) ->
+        store ctx (eval_lv ctx lv mem) intType (Val.of_int Itv.top) mem
     | IrCfg.Cmd.Cskip when IrCfg.is_exit (Node.get_cfgnode ctx.node) ->
         set_reach ctx mem
     | _ -> mem

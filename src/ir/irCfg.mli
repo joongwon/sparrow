@@ -26,8 +26,8 @@ module Cmd : sig
         * Sparrow_cil.exp list
         * Sparrow_cil.location
     | Creturn of Sparrow_cil.exp option * Sparrow_cil.location
-    | Cretany of Sparrow_cil.typ * Sparrow_cil.location
-        (** return any value of the type *)
+    | Cany of Sparrow_cil.lval * Sparrow_cil.location
+        (** store any integer in an integer lvalue *)
     | Casm of
         Sparrow_cil.attributes
         * string list
@@ -50,8 +50,10 @@ val init : Sparrow_cil.fundec -> Sparrow_cil.location -> t
 (** the graph of a function *)
 
 val library : Sparrow_cil.varinfo -> t
-(** the synthetic body of a library function: it returns any value of its
-    result type *)
+(** the synthetic body of a library function, of ordinary commands and
+    [lv := any]: any integers written through its pointers to non-constant
+    integers, and a result of any integer, a shift of a pointer argument or a
+    fresh block (or null), or a function pointer argument *)
 
 val generate_global_proc : Sparrow_cil.global list -> Sparrow_cil.fundec -> t
 (** the global procedure: the initializers of the globals, then the call to main

@@ -17,8 +17,8 @@
    - no merging of array initializations into sparrow_array_init calls;
    - the global procedure runs the initializers of the globals only, without
      their storage, zero initialization and functions;
-   - a library function (declared, not defined) has a synthetic body that
-     returns any value of its result type (Cretany), as in the document.
+   - a library function (declared, not defined) has a synthetic body of
+     ordinary commands and [lv := any] (Cany), as the document allows.
    The nodes are Sparrow's (IntraCfg.Node), the identity of nodes the sparse
    framework takes. *)
 
@@ -41,7 +41,7 @@ module Cmd = struct
     | Cassume of exp * location
     | Ccall of lval option * exp * exp list * location
     | Creturn of exp option * location
-    | Cretany of typ * location (* return any value of the type *)
+    | Cany of lval * location (* store any integer *)
     | Casm of
         attributes
         * string list
@@ -73,7 +73,7 @@ module Cmd = struct
         "call(" ^ s_exp fexp ^ s_exps params ^ ")"
     | Creturn (Some e, _) -> "return " ^ s_exp e
     | Creturn (None, _) -> "return"
-    | Cretany (t, _) -> "return any " ^ s_type t
+    | Cany (lv, _) -> s_lv lv ^ " := any"
     | Cif (e, b1, b2, loc) -> "if"
     | Cassume (e, loc) -> "assume(" ^ s_exp e ^ ")"
     | CLoop _ -> "loop"
@@ -84,7 +84,7 @@ module Cmd = struct
    fun c ->
     match c with
     | Cset (_, _, l) | Calloc (_, _, _, l) | Ccall (_, _, _, l) -> l
-    | Creturn (_, l) | Cretany (_, l) -> l
+    | Creturn (_, l) | Cany (_, l) -> l
     | Cassume (_, l) -> l
     | _ -> Sparrow_cil.locUnknown
 end
@@ -510,15 +510,27 @@ let init : Sparrow_cil.fundec -> Sparrow_cil.location -> t =
   |> transform_allocs |> remove_empty_nodes |> insert_return_nodes
   |> insert_return_before_exit
 
-(** The synthetic body of a library function [f]: it returns any value of
-    its result type, [entry -> return any -> exit], or [entry -> exit] when it
-    returns nothing.  Its formals are made from its type. *)
+(** The synthetic body of a library function [f], made of ordinary commands
+    and [lv := any]:
+    - it writes any integer through every argument that points to a
+      non-constant integer, [*p := any];
+    - an integer (or floating-point) result is any integer, [x := any;
+      return x];
+    - a data pointer result is a pointer argument shifted by any offset, or a
+      fresh uninitialized block of any size or null: [x := any], then for each
+      pointer argument [a], [q := (T * )((char * )a + x)], and [assume(x > 0);
+      q := alloc_T(x)], then [return q] (for [void *], T is char);
+    - a function pointer result is a function pointer argument of its type,
+      or null;
+    - a structure result has any integer in each integer field (not in
+      arrays), and its other fields uninitialized.
+    Its formals are made from its prototype, named after their position when
+    it names none. *)
 let library : Sparrow_cil.varinfo -> t =
  fun f ->
   let fd = emptyFunction f.vname in
   (match unrollType f.vtype with
   | TFun (rt, Some args, va, a) ->
-      (* the formals, named after their position when the type names none *)
       let args =
         List.mapi
           (fun i (n, t, a) -> ((if n = "" then "arg" ^ string_of_int i else n), t, a))
@@ -529,13 +541,110 @@ let library : Sparrow_cil.varinfo -> t =
   let rtype =
     match unrollType f.vtype with TFun (t, _, _, _) -> t | _ -> voidType
   in
-  let g = empty fd in
-  if isVoidType rtype then add_edge Node.entry Node.exit g
-  else
-    let n = Node.make () in
-    g
-    |> add_node_with_cmd n (Cmd.Cretany (rtype, f.vdecl))
-    |> add_edge Node.entry n |> add_edge n Node.exit
+  let loc = f.vdecl in
+  let var v = (Var v, NoOffset) in
+  (* a chain of new nodes with the commands after [prev]; its last node *)
+  let chain prev cmds g =
+    List.fold_left
+      (fun (prev, g) cmd ->
+        let n = Node.make () in
+        (n, g |> add_node_with_cmd n cmd |> add_edge prev n))
+      (prev, g) cmds
+  in
+  let is_int t = match unrollType t with TInt _ | TEnum _ | TFloat _ -> true | _ -> false in
+  (* writes through the pointers to non-constant integers *)
+  let writes =
+    List.filter_map
+      (fun (x : varinfo) ->
+        match unrollType x.vtype with
+        | TPtr (pt, _)
+          when is_int pt && not (hasAttribute "const" (typeAttrs pt)) ->
+            Some (Cmd.Cany ((Mem (Lval (var x)), NoOffset), loc))
+        | _ -> None)
+      fd.sformals
+  in
+  let last, g = chain Node.entry writes (empty fd) in
+  let return prev e g =
+    let r, g = chain prev [ Cmd.Creturn (e, loc) ] g in
+    add_edge r Node.exit g
+  in
+  match unrollType rtype with
+  | TVoid _ -> return last None g
+  | TPtr (pt, _) when isFunctionType pt ->
+      let q = makeLocalVar fd "q" rtype in
+      let sources =
+        List.filter_map
+          (fun (x : varinfo) ->
+            if typeSig x.vtype = typeSig rtype then Some (Lval (var x)) else None)
+          fd.sformals
+        @ [ CastE (Explicit, rtype, zero) ]
+      in
+      let join = Node.make () in
+      let g = add_node_with_cmd join Cmd.Cskip g in
+      List.fold_left
+        (fun g e ->
+          let n, g = chain last [ Cmd.Cset (var q, e, loc) ] g in
+          add_edge n join g)
+        g sources
+      |> return join (Some (Lval (var q)))
+  | TPtr (pt, _) ->
+      let x = makeLocalVar fd "x" intType and q = makeLocalVar fd "q" rtype in
+      let elt = if isVoidType pt then charType else pt in
+      let last, g = chain last [ Cmd.Cany (var x, loc) ] g in
+      let join = Node.make () in
+      let g = add_node_with_cmd join Cmd.Cskip g in
+      let shifts =
+        List.filter_map
+          (fun (a : varinfo) ->
+            match unrollType a.vtype with
+            | TPtr (apt, _) when not (isFunctionType apt) ->
+                Some
+                  [
+                    Cmd.Cset
+                      ( var q,
+                        CastE
+                          ( Explicit,
+                            rtype,
+                            BinOp
+                              ( PlusPI,
+                                CastE (Explicit, charPtrType, Lval (var a)),
+                                Lval (var x),
+                                charPtrType ) ),
+                        loc );
+                  ]
+            | _ -> None)
+          fd.sformals
+      in
+      let alloc =
+        [
+          Cmd.Cassume (BinOp (Gt, Lval (var x), zero, intType), loc);
+          Cmd.Calloc (var q, Lval (var x), elt, loc);
+        ]
+      in
+      List.fold_left
+        (fun g cmds ->
+          let n, g = chain last cmds g in
+          add_edge n join g)
+        g (alloc :: shifts)
+      |> return join (Some (Lval (var q)))
+  | TComp _ ->
+      let x = makeLocalVar fd "x" rtype in
+      (* the integer fields, outside arrays *)
+      let rec fields lv t =
+        match unrollType t with
+        | TComp (ci, _) ->
+            List.concat_map
+              (fun fi -> fields (addOffsetLval (Field (fi, NoOffset)) lv) fi.ftype)
+              ci.cfields
+        | t when is_int t -> [ Cmd.Cany (lv, loc) ]
+        | _ -> []
+      in
+      let last, g = chain last (fields (var x) rtype) g in
+      return last (Some (Lval (var x))) g
+  | _ ->
+      let x = makeLocalVar fd "x" rtype in
+      let last, g = chain last [ Cmd.Cany (var x, loc) ] g in
+      return last (Some (Lval (var x))) g
 
 (* The global procedure: the initializers of the globals, in order, then the
    call to main.
