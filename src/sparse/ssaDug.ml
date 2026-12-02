@@ -9,10 +9,6 @@
 (*                                                                     *)
 (***********************************************************************)
 open Vocab
-open Yojson.Safe
-open Global
-open IntraCfg
-open InterCfg
 open BasicDom
 
 module type S = sig
@@ -21,15 +17,17 @@ module type S = sig
   module PowLoc : PowDom.CPO
 
   type loc
+  type program
 
   val make :
     frame_locals:PowLoc.t ->
     variable:(loc -> (InterCfg.pid * string) option) ->
-    Global.t * Access.t * PowLoc.t ->
+    program * Access.t * PowLoc.t ->
     DUGraph.t
 end
 
 module Make
+    (P : Skeleton.S)
     (DUGraph : Dug.S)
     (Access :
       Access.S
@@ -48,6 +46,8 @@ struct
   module NodeSetMap = BatMap.Make (IntraNodeSet)
 
   type loc = Loc.t
+  type program = P.t
+  type pid = InterCfg.pid
 
   module Access = Access
   (** Def-use graph construction *)
@@ -74,13 +74,13 @@ struct
      holds no proc-local of a procedure it does not reach, so the
      proc-locals of every non-recursive procedure are removed at once. *)
   let carried_info :
-      Global.t -> Access.t -> frame_locals:PowLoc.t -> pid -> Access.Info.t =
+      program -> Access.t -> frame_locals:PowLoc.t -> pid -> Access.Info.t =
    fun global access ~frame_locals ->
     let nonrecursive_locals =
       lazy
         (Access.fold_proc_local
            (fun pid locals locs ->
-             if Global.is_rec pid global then locs else PowLoc.union locals locs)
+             if P.is_rec pid global then locs else PowLoc.union locals locs)
            access PowLoc.empty)
     in
     let memo = Hashtbl.create 10000 in
@@ -89,7 +89,7 @@ struct
       | Some info -> info
       | None ->
           let info =
-            if Global.is_rec pid global && not !Options.unsound_recursion then
+            if P.is_rec pid global && not !Options.unsound_recursion then
               Access.find_proc_reach pid access
               |> Access.Info.filter_out (Lazy.force nonrecursive_locals)
             else Access.find_proc_reach_wo_local pid access
@@ -105,7 +105,7 @@ struct
      procedure) and those the edges of a call in a given caller carry
      ([edges], computed once per caller and callee). *)
   type routing = {
-    global : Global.t;
+    global : program;
     access : Access.t;
     locset : PowLoc.t;
     frame_locals : PowLoc.t;
@@ -118,7 +118,7 @@ struct
   }
 
   let routing :
-      Global.t ->
+      program ->
       Access.t ->
       frame_locals:PowLoc.t ->
       variable:(Loc.t -> (pid * string) option) ->
@@ -176,7 +176,7 @@ struct
           let callees = Hashtbl.create 64 in
           PowProc.iter
             (fun r -> Hashtbl.replace callees r ())
-            (CallGraph.trans_callees q routing.global.callgraph);
+            (P.trans_callees q routing.global);
           Hashtbl.add routing.reaches q callees;
           callees
     in
@@ -199,11 +199,7 @@ struct
     match Hashtbl.find_opt routing.edges (caller, callee) with
     | Some edges -> edges
     | None ->
-        let formals =
-          List.map
-            (fun (v : Sparrow_cil.varinfo) -> v.vname)
-            (InterCfg.argsof routing.global.icfg callee)
-        in
+        let formals = P.formals routing.global callee in
         let live keep loc =
           match routing.variable loc with
           | Some (q, x) -> reaches routing q caller || (q = callee && keep x)
@@ -233,11 +229,11 @@ struct
     in
     (* return nodes define what the edges from the callees' exits carry *)
     let defs_at_return =
-      if InterCfg.is_returnnode node global.icfg then
-        ProcSet.fold
+      if P.is_return node global then
+        InterCfg.ProcSet.fold
           (fun callee ->
             PowLoc.union (snd (edges_of_call routing ~caller:pid callee)))
-          (InterCfg.get_callees (InterCfg.callof node global.icfg) global.icfg)
+          (P.callees (P.call_of_return node global) global)
           PowLoc.empty
       else PowLoc.empty
     in
@@ -256,36 +252,35 @@ struct
     in
     (* return node inside recursive functions uses local variables of pid *)
     let uses_at_rec_return =
-      if InterCfg.is_returnnode node global.icfg && Global.is_rec pid global
-      then without_frame_locals routing (Access.find_proc_local pid access)
+      if P.is_return node global && P.is_rec pid global then
+        without_frame_locals routing (Access.find_proc_local pid access)
       else PowLoc.empty
     in
     (* return node uses not-localized variables of call node *)
     let uses_at_return =
-      if InterCfg.is_returnnode node global.icfg then
-        let call_node = InterCfg.callof node global.icfg in
-        let callees = InterCfg.get_callees call_node global.icfg in
+      if P.is_return node global then
+        let call_node = P.call_of_return node global in
+        let callees = P.callees call_node global in
         let defs_of_callees =
           let add_defs callee =
             PowLoc.union (snd (edges_of_call routing ~caller:pid callee))
           in
-          ProcSet.fold add_defs callees PowLoc.empty
+          InterCfg.ProcSet.fold add_defs callees PowLoc.empty
         in
         let add_not_defined callee =
           let defs = snd (edges_of_call routing ~caller:pid callee) in
           PowLoc.union (PowLoc.diff defs_of_callees defs)
         in
-        ProcSet.fold add_not_defined callees PowLoc.empty
+        InterCfg.ProcSet.fold add_not_defined callees PowLoc.empty
       else PowLoc.empty
     in
     (* call nodes use what the edges to the callees' entries carry *)
     let uses_at_call =
-      if InterCfg.is_callnode node global.icfg then
-        ProcSet.fold
+      if P.is_call node global then
+        InterCfg.ProcSet.fold
           (fun callee ->
             PowLoc.union (fst (edges_of_call routing ~caller:pid callee)))
-          (InterCfg.get_callees node global.icfg)
-          PowLoc.empty
+          (P.callees node global) PowLoc.empty
       else PowLoc.empty
     in
     list_fold PowLoc.union
@@ -298,21 +293,19 @@ struct
       ]
       PowLoc.empty
 
-  let prepare_defs_uses : routing -> IntraCfg.t -> access_map * access_map =
+  let prepare_defs_uses : routing -> P.cfg -> access_map * access_map =
    fun routing cfg ->
     let collect f =
       List.fold_left
         (fun m node ->
-          IntraNodeMap.add node
-            (f routing (Node.make (IntraCfg.get_pid cfg) node))
-            m)
-        IntraNodeMap.empty (IntraCfg.nodesof cfg)
+          IntraNodeMap.add node (f routing (Node.make (P.cfg_pid cfg) node)) m)
+        IntraNodeMap.empty (P.cfg_nodes cfg)
     in
     (collect lhsof, collect rhsof)
 
   (* The locations a procedure defines, in classes of the same definition
      nodes, each with its definition nodes *)
-  let classes : IntraCfg.t -> access_map -> (IntraNodeSet.t * PowLoc.t) array =
+  let classes : P.cfg -> access_map -> (IntraNodeSet.t * PowLoc.t) array =
    fun cfg defs_of ->
     List.fold_left
       (fun map node ->
@@ -321,7 +314,7 @@ struct
             LocMap.modify_def IntraNodeSet.empty loc (IntraNodeSet.add node))
           (IntraNodeMap.find node defs_of)
           map)
-      LocMap.empty (IntraCfg.nodesof cfg)
+      LocMap.empty (P.cfg_nodes cfg)
     |> (fun map ->
     LocMap.fold
       (fun loc nodes ->
@@ -331,7 +324,7 @@ struct
 
   (* The phi nodes of locations defined at the given nodes: their iterated
      dominance frontier *)
-  let phi_nodes : IntraCfg.t -> IntraNodeSet.t -> IntraNodeSet.t =
+  let phi_nodes : P.cfg -> IntraNodeSet.t -> IntraNodeSet.t =
    fun cfg defnodes ->
     let rec iterate phis = function
       | [] -> phis
@@ -343,8 +336,7 @@ struct
                 else
                   ( IntraNodeSet.add y phis,
                     if IntraNodeSet.mem y defnodes then rest else y :: rest ))
-              (IntraCfg.dom_fronts node cfg)
-              (phis, rest)
+              (P.dom_fronts node cfg) (phis, rest)
           in
           iterate phis rest
     in
@@ -353,9 +345,9 @@ struct
   (* The def-use edges inside a procedure by SSA.  Locations with the same
      definition nodes have the same phi nodes and the same last definition
      at every node, so both are computed per class of such locations. *)
-  let cfg2dug : routing -> IntraCfg.t -> DUGraph.t -> DUGraph.t =
+  let cfg2dug : routing -> P.cfg -> DUGraph.t -> DUGraph.t =
    fun routing cfg dug ->
-    let pid = IntraCfg.get_pid cfg in
+    let pid = P.cfg_pid cfg in
     let defs_of, uses_of = prepare_defs_uses routing cfg in
     let classes = classes cfg defs_of in
     let class_of = ref LocMap.empty in
@@ -409,12 +401,10 @@ struct
                 | None -> dug)
               dug
               (Hashtbl.find_all phis succ))
-          dug (IntraCfg.succ node cfg)
+          dug (P.cfg_succ node cfg)
       in
       (* 4: the children in the dominator tree *)
-      let dug =
-        IntraNodeSet.fold search (IntraCfg.children_of_dom_tree node cfg) dug
-      in
+      let dug = IntraNodeSet.fold search (P.dom_children node cfg) dug in
       List.iter (fun (c, previous) -> last.(c) <- previous) saved;
       dug
     in
@@ -423,21 +413,20 @@ struct
   (* The def-use edges inside one procedure *)
   let route : routing -> pid -> DUGraph.t -> DUGraph.t =
    fun routing pid dug ->
-    cfg2dug routing (InterCfg.cfgof routing.global.icfg pid) dug
-    |> DUGraph.compact
+    cfg2dug routing (P.cfg routing.global pid) dug |> DUGraph.compact
 
   let draw_intraedges : routing -> DUGraph.t -> DUGraph.t =
    fun routing dug ->
     Profiler.start_event "DugGen.draw_intraedges";
-    let n_pids = List.length (InterCfg.pidsof routing.global.icfg) in
+    let n_pids = List.length (P.pids routing.global) in
     my_prerr_endline "draw intra-procedural edges";
     let r =
       snd
-        (InterCfg.fold_cfgs
+        (P.fold_cfgs
            (fun pid _cfg (k, dug) ->
              prerr_progressbar k n_pids;
              (k + 1, route routing pid dug))
-           routing.global.icfg (1, dug))
+           routing.global (1, dug))
     in
     Profiler.finish_event "DugGen.draw_intraedges";
     r
@@ -446,19 +435,19 @@ struct
      exits to the return node *)
   let route_call : routing -> node -> DUGraph.t -> DUGraph.t =
    fun routing call dug ->
-    let icfg = routing.global.icfg in
-    let callees = InterCfg.get_callees call icfg in
+    let global = routing.global in
+    let callees = P.callees call global in
     (* no-callee call nodes (e.g. the synthetic `sparrow_array_init`, which
        is a Ccall with succ-count <> 1) draw no inter-procedural edges --
        guard so `returnof` (which asserts a single successor) is only taken
        for real calls.  Identical to the old behaviour on real calls. *)
-    if ProcSet.is_empty callees then dug
+    if InterCfg.ProcSet.is_empty callees then dug
     else
-      let return = InterCfg.returnof call icfg in
-      ProcSet.fold
+      let return = P.return_of_call call global in
+      InterCfg.ProcSet.fold
         (fun callee dug ->
-          let entry = InterCfg.entryof icfg callee in
-          let exit = InterCfg.exitof icfg callee in
+          let entry = P.entry global callee in
+          let exit = P.exit global callee in
           let locs_on_call, locs_on_return =
             edges_of_call routing ~caller:(Node.get_pid call) callee
           in
@@ -469,7 +458,7 @@ struct
 
   let draw_interedges : routing -> DUGraph.t -> DUGraph.t =
    fun routing dug ->
-    let calls = InterCfg.callnodesof routing.global.icfg in
+    let calls = P.call_nodes routing.global in
     let n_calls = List.length calls in
     my_prerr_endline "draw inter-procedural edges";
     list_fold
@@ -579,10 +568,10 @@ struct
           dug (canonical_nodes dug))
       dug
 
-  let make ~frame_locals ~variable : Global.t * Access.t * PowLoc.t -> DUGraph.t
+  let make ~frame_locals ~variable : program * Access.t * PowLoc.t -> DUGraph.t
       =
    fun (global, access, locset) ->
-    let nodes = InterCfg.nodesof global.icfg in
+    let nodes = P.nodes global in
     let access = Access.restrict_access access locset in
     (* single-definition locations are connected directly to their uses *)
     let graph_locs = PowLoc.diff locset (Access.find_single_defs access) in

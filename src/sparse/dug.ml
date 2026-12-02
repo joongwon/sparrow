@@ -9,10 +9,6 @@
 (*                                                                     *)
 (***********************************************************************)
 open Vocab
-open Yojson.Safe
-open Global
-open IntraCfg
-open InterCfg
 open BasicDom
 
 module type S = sig

@@ -10,27 +10,34 @@
 (***********************************************************************)
 (* Access Pre-Analysis Framework *)
 open Vocab
-open Global
 open BasicDom
 open AbsSem
 open Access
-open ItvDom
 
-module type S = sig
+module type GENERIC = sig
+  type program
+
   module Dom : InstrumentedMem.S
   module Loc : AbsDom.SET
   module PowLoc : PowDom.CPO
   module Access : Access.S with type Loc.t = Loc.t and type PowLoc.t = PowLoc.t
 
   val perform :
-    Global.t ->
+    program ->
     Access.PowLoc.t ->
-    (BasicDom.Node.t -> Dom.t * Global.t -> Dom.t * Global.t) ->
+    (BasicDom.Node.t -> Dom.t * program -> Dom.t * program) ->
     Dom.t ->
     Access.t
 end
 
-module Make (Sem : AccessSem.S) = struct
+module type S = GENERIC with type program := Global.t
+
+module MakeGeneric
+    (P : Skeleton.S)
+    (Sem : AccessSem.GENERIC with type program = P.t) =
+struct
+  type program = P.t
+
   module Access = Sem.Dom.Access
   module Loc = Sem.Dom.A
   module PowLoc = Sem.Dom.PowA
@@ -38,13 +45,13 @@ module Make (Sem : AccessSem.S) = struct
   module LocMap = Access.LocMap
 
   let init_access :
-      Global.t ->
+      program ->
       PowLoc.t ->
       Dom.t ->
-      (Node.t -> Dom.t * Global.t -> Dom.t * Global.t) ->
+      (Node.t -> Dom.t * program -> Dom.t * program) ->
       Access.t =
    fun global locset mem f ->
-    let nodes = InterCfg.nodesof global.icfg in
+    let nodes = P.nodes global in
     list_fold
       (fun node ->
         Access.add_node node (Sem.accessof ~locset global node f mem))
@@ -58,11 +65,11 @@ module Make (Sem : AccessSem.S) = struct
     Access.fold add_access_node access access
 
   let init_access_proc_reach :
-      InterCfg.pid list -> CallGraph.t -> Access.t -> Access.t =
-   fun pids callgraph access ->
+      InterCfg.pid list -> program -> Access.t -> Access.t =
+   fun pids global access ->
     list_fold
       (fun pid ->
-        let trans = CallGraph.trans_callees pid callgraph in
+        let trans = P.trans_callees pid global in
         let info =
           Access.Info.empty
           |> PowProc.fold
@@ -75,11 +82,11 @@ module Make (Sem : AccessSem.S) = struct
       pids access
 
   let init_access_proc_reach_wo_local :
-      InterCfg.pid list -> CallGraph.t -> Access.t -> Access.t =
-   fun pids callgraph access ->
+      InterCfg.pid list -> program -> Access.t -> Access.t =
+   fun pids global access ->
     list_fold
       (fun pid ->
-        let trans = CallGraph.trans_callees pid callgraph |> PowProc.add pid in
+        let trans = P.trans_callees pid global |> PowProc.add pid in
         Access.find_proc_reach pid access
         |> PowProc.fold
              (fun callee ->
@@ -133,17 +140,26 @@ module Make (Sem : AccessSem.S) = struct
       access access
 
   let perform :
-      Global.t ->
+      program ->
       Access.PowLoc.t ->
-      (Node.t -> Dom.t * Global.t -> Dom.t * Global.t) ->
+      (Node.t -> Dom.t * program -> Dom.t * program) ->
       Dom.t ->
       Access.t =
    fun global locset sem mem ->
-    let pids = InterCfg.pidsof global.icfg in
+    let pids = P.pids global in
     init_access global locset mem sem
     |> init_access_proc
-    |> init_access_proc_reach pids global.callgraph
+    |> init_access_proc_reach pids global
     |> init_access_proc_local
-    |> init_access_proc_reach_wo_local pids global.callgraph
+    |> init_access_proc_reach_wo_local pids global
     |> init_defs_of |> init_uses_of
 end
+
+module Make (Sem : AccessSem.S) =
+  MakeGeneric
+    (SparrowSkeleton)
+    (struct
+      type program = Global.t
+
+      include Sem
+    end)

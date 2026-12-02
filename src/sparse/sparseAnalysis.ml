@@ -9,7 +9,6 @@
 (*                                                                     *)
 (***********************************************************************)
 open Vocab
-open Global
 open BasicDom
 open AbsSem
 open Dug
@@ -20,7 +19,9 @@ let l_clock = ref 0.0
 
 (* cost metrics captured per phase *)
 
-module type S = sig
+module type GENERIC = sig
+  type program
+
   module Dom : InstrumentedMem.S
 
   module Table :
@@ -36,22 +37,29 @@ module type S = sig
        and type Dom.PowA.t = Dom.PowA.t
 
   val frame_locals_of :
-    (Global.t ->
+    (program ->
     defs_at:(BasicDom.Node.t -> Dom.PowA.t) ->
     proc_local:(InterCfg.pid -> Dom.PowA.t) ->
     Dom.PowA.t)
     ref
 
   val variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref
-  val perform : Spec.t -> Global.t -> Global.t * Table.t * Table.t
+  val perform : Spec.t -> program -> program * Table.t * Table.t
 end
 
-module MakeWithAccess (Sem : AccessSem.S) = struct
+module type S = GENERIC with type program := Global.t
+
+module MakeGenericWithAccess
+    (P : Skeleton.S)
+    (Sem : AccessSem.GENERIC with type program = P.t) =
+struct
+  type program = P.t
+
   module Dom = Sem.Dom
-  module AccessAnalysis = AccessAnalysis.Make (Sem)
+  module AccessAnalysis = AccessAnalysis.MakeGeneric (P) (Sem)
   module Access = AccessAnalysis.Access
   module DUGraph = Dug.Make (Dom)
-  module SsaDug = SsaDug.Make (DUGraph) (Access)
+  module SsaDug = SsaDug.Make (P) (DUGraph) (Access)
   module Worklist = Worklist.Make (DUGraph)
   module Table = MapDom.MakeCPO (Node) (Sem.Dom)
   module Spec = Sem.Spec
@@ -62,7 +70,7 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
      the access; the interval instance sets it (ItvAnalysis), others have
      none. *)
   let frame_locals_of :
-      (Global.t ->
+      (program ->
       defs_at:(BasicDom.Node.t -> PowLoc.t) ->
       proc_local:(InterCfg.pid -> PowLoc.t) ->
       PowLoc.t)
@@ -104,8 +112,8 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
       Spec.t ->
       DUGraph.t ->
       DUGraph.node ->
-      Worklist.t * (Global.t * Table.t * Table.t) ->
-      Worklist.t * (Global.t * Table.t * Table.t) =
+      Worklist.t * (program * Table.t * Table.t) ->
+      Worklist.t * (program * Table.t * Table.t) =
    fun spec dug idx (works, (global, inputof, outputof)) ->
     print_iteration ();
     let pred = DUGraph.pred idx dug in
@@ -151,8 +159,8 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
   let narrowing :
       Spec.t ->
       DUGraph.t ->
-      Worklist.t * (Global.t * Table.t * Table.t) ->
-      Worklist.t * (Global.t * Table.t * Table.t) =
+      Worklist.t * (program * Table.t * Table.t) ->
+      Worklist.t * (program * Table.t * Table.t) =
    fun spec dug (worklist, state) ->
     total_iterations := 0;
     ( worklist |> Worklist.push_init (DUGraph.nodesof dug)
@@ -168,12 +176,11 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
   let print_dug (access, global, dug) =
     if !Options.dug then begin
       `Assoc
-        [
-          ("callgraph", CallGraph.to_json global.callgraph);
-          ("cfgs", InterCfg.to_json global.icfg);
-          ("dugraph", DUGraph.to_json dug);
-          (*          ("dugraph-inter", DUGraph.to_json_inter dug access);*)
-        ]
+        (P.to_json global
+        @ [
+            ("dugraph", DUGraph.to_json dug);
+            (*          ("dugraph-inter", DUGraph.to_json_inter dug access);*)
+          ])
       |> Yojson.Safe.pretty_to_channel stdout;
       exit 0
     end
@@ -205,7 +212,7 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
 
   (* add pre-analysis memory to unanalyzed nodes *)
   let bind_unanalyzed_node global mem_fi dug access inputof =
-    let nodes = InterCfg.nodesof global.icfg in
+    let nodes = P.nodes global in
     let nodes_in_dug = DUGraph.nodesof dug in
     list_fold
       (fun node t ->
@@ -220,9 +227,9 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
           Table.add node mem_with_access t)
       nodes inputof
 
-  let initialize : Spec.t -> Global.t -> DUGraph.t -> Access.t -> Table.t =
+  let initialize : Spec.t -> program -> DUGraph.t -> Access.t -> Table.t =
    fun spec global dug access ->
-    Table.add InterCfg.start_node (Sem.initial spec.Spec.locset) Table.empty
+    Table.add (P.start global) (Sem.initial spec.Spec.locset) Table.empty
     |> cond (!Options.pfs < 100)
          (bind_fi_locs global spec.Spec.premem dug access)
          id
@@ -244,7 +251,7 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
       ("#flow-sensitive abstract locations  = "
       ^ string_of_int (PowLoc.cardinal spec.Spec.locset_fs))
 
-  let perform : Spec.t -> Global.t -> Global.t * Table.t * Table.t =
+  let perform : Spec.t -> program -> program * Table.t * Table.t =
    fun spec global ->
     print_spec spec;
     let access =
@@ -300,5 +307,19 @@ module MakeWithAccess (Sem : AccessSem.S) = struct
          "Fixpoint iteration with narrowing" (narrowing spec dug)
     |> fun (_, (global, inputof, outputof)) -> (global, inputof, outputof)
 end
+
+module MakeGeneric
+    (P : Skeleton.S)
+    (Sem : AbsSem.GENERIC with type program = P.t) =
+  MakeGenericWithAccess (P) (AccessSem.MakeGeneric (Sem))
+
+module MakeWithAccess (Sem : AccessSem.S) =
+  MakeGenericWithAccess
+    (SparrowSkeleton)
+    (struct
+      type program = Global.t
+
+      include Sem
+    end)
 
 module Make (Sem : AbsSem.S) = MakeWithAccess (AccessSem.Make (Sem))

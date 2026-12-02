@@ -37,14 +37,14 @@ module type S = sig
     t ->
     Worklist.t ref ->
     int ->
-    (Dom.t * Global.t -> Dom.t * Global.t) ->
-    Global.t ->
-    Global.t
-  (** [update rows works i step global]: the visit of node [i] by [step] from
+    (Dom.t * 'program -> Dom.t * 'program) ->
+    'program ->
+    'program
+  (** [update rows works i step program]: the visit of node [i] by [step] from
       its input. The cells whose value rose are stored in its output (widened
       when the node is a loop head of [works]) and joined into the input of
       every target whose route carries them; a target whose input grew is queued
-      in [works] once per visit. The global state is the step's when the output
+      in [works] once per visit. The program is the step's when the output
       changed. *)
 end
 

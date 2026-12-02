@@ -10,35 +10,42 @@
 (***********************************************************************)
 open AbsSem
 open BasicDom
-open ItvDom
 
-module type S = sig
-  include AbsSem.S
+module type GENERIC = sig
+  include AbsSem.GENERIC
 
   module Access :
     Access.S with type t = Dom.Access.t and type Info.t = Dom.Access.Info.t
 
   val accessof :
     ?locset:Dom.PowA.t ->
-    Global.t ->
+    program ->
     BasicDom.Node.t ->
-    (BasicDom.Node.t -> Dom.t * Global.t -> Dom.t * Global.t) ->
+    (BasicDom.Node.t -> Dom.t * program -> Dom.t * program) ->
     Dom.t ->
     Access.info
 end
 
-module Make (Sem : AbsSem.S) = struct
+module type S = GENERIC with type program := Global.t
+
+module MakeGeneric (Sem : AbsSem.GENERIC) = struct
   include Sem
   module Access = Sem.Dom.Access
 
   let accessof ?(locset = Dom.PowA.empty) :
-      Global.t ->
+      program ->
       Node.t ->
-      (Node.t -> Dom.t * Global.t -> Dom.t * Global.t) ->
+      (Node.t -> Dom.t * program -> Dom.t * program) ->
       Dom.t ->
       Dom.Access.info =
-   fun global node f mem ->
+   fun program node f mem ->
     Dom.init_access ();
-    let _ = f node (mem, global) in
+    let _ = f node (mem, program) in
     Dom.return_access ()
 end
+
+module Make (Sem : AbsSem.S) = MakeGeneric (struct
+  type program = Global.t
+
+  include Sem
+end)

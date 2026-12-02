@@ -32,9 +32,9 @@ module type S = sig
     t ->
     Worklist.t ref ->
     int ->
-    (Dom.t * Global.t -> Dom.t * Global.t) ->
-    Global.t ->
-    Global.t
+    (Dom.t * 'program -> Dom.t * 'program) ->
+    'program ->
+    'program
 end
 
 module Make

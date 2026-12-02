@@ -10,7 +10,10 @@
 (***********************************************************************)
 (** Sparse analysis framework *)
 
-module type S = sig
+(** The sparse analysis of a program of any skeleton *)
+module type GENERIC = sig
+  type program
+
   module Dom : InstrumentedMem.S
 
   module Table :
@@ -26,21 +29,44 @@ module type S = sig
        and type Dom.PowA.t = Dom.PowA.t
 
   val frame_locals_of :
-    (Global.t ->
+    (program ->
     defs_at:(BasicDom.Node.t -> Dom.PowA.t) ->
     proc_local:(InterCfg.pid -> Dom.PowA.t) ->
     Dom.PowA.t)
     ref
-  (** The program's frame locals (FrameLocal) from the global state, the
-      definitions of a node and a procedure's proc-local locations, computed
-      after the access analysis; none by default. *)
+  (** The program's frame locals (FrameLocal) from the program, the definitions
+      of a node and a procedure's proc-local locations, computed after the
+      access analysis; none by default. *)
 
   val variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref
   (** The procedure and name of the variable a location is rooted at, for the
       def-use routing (SsaDug); the interval instance sets it. *)
 
-  val perform : Spec.t -> Global.t -> Global.t * Table.t * Table.t
+  val perform : Spec.t -> program -> program * Table.t * Table.t
 end
+
+module type S = GENERIC with type program := Global.t
+(** The sparse analysis of Sparrow's programs *)
+
+module MakeGenericWithAccess
+    (P : Skeleton.S)
+    (Sem : AccessSem.GENERIC with type program = P.t) :
+  GENERIC
+    with type program = P.t
+     and type Dom.t = Sem.Dom.t
+     and type Dom.A.t = Sem.Dom.A.t
+     and type Dom.PowA.t = Sem.Dom.PowA.t
+     and type Spec.t = Sem.Spec.t
+
+module MakeGeneric
+    (P : Skeleton.S)
+    (Sem : AbsSem.GENERIC with type program = P.t) :
+  GENERIC
+    with type program = P.t
+     and type Dom.t = Sem.Dom.t
+     and type Dom.A.t = Sem.Dom.A.t
+     and type Dom.PowA.t = Sem.Dom.PowA.t
+     and type Spec.t = Sem.Spec.t
 
 module Make (Sem : AbsSem.S) :
   S
