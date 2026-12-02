@@ -9,10 +9,14 @@ let dump = ref false
 let dump_proc = ref ""
 let save = ref ""
 let load = ref ""
+let print_ir = ref false
 
 let opts =
   [
     ("-dump", Arg.Set dump, " Print the input memory of every node");
+    ( "-print_ir",
+      Arg.Set print_ir,
+      " Print the program in the new IR (IrProgram) and exit" );
     ( "-dump_proc",
       Arg.Set_string dump_proc,
       "NAME Print the input memory of the nodes of a procedure" );
@@ -187,5 +191,21 @@ let () =
      calls of sparrow_array_init *)
   Options.optil := false;
   Arg.parse (Arg.align opts) Frontend.args "Usage: sparch [options] files";
+  if !print_ir then begin
+    Sparrow_cil.initCIL ();
+    let program =
+      Frontend.parse () |> Frontend.makeCFGinfo |> IrProgram.init
+    in
+    IrProgram.nodesof program
+    |> List.sort Node.compare
+    |> List.iter (fun n ->
+           Printf.printf "%s %s -> %s\n" (Node.to_string n)
+             (IrCfg.Cmd.to_string (IrProgram.cmdof program n))
+             (IrCfg.succ (Node.get_cfgnode n)
+                (IrProgram.cfgof program (Node.get_pid n))
+             |> List.map IntraCfg.Node.to_string
+             |> String.concat ","));
+    exit 0
+  end;
   let st = if !load <> "" then load_state !load else analyze () in
   report st.global st.premem st.inputof st.outputof

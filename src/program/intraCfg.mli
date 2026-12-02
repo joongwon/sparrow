@@ -15,6 +15,12 @@ module Node : sig
   val entry : t
   val exit : t
   val id : t -> int
+
+  val make : unit -> t
+  (** a new node *)
+
+  val fromCilStmt : Sparrow_cil.stmt -> t
+  (** the node of a CIL statement *)
 end
 
 module NodeSet : BatSet.S with type elt = Node.t
