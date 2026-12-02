@@ -2,187 +2,767 @@
    analyzers for other languages are to be derived; here on the sparse
    analysis framework for C.
 
-   Locations are variables: globals, the locals of a procedure, the return
-   slot of a procedure and allocation sites (malloc and string literals; an
-   allocation site is a variable named after its node).  Fields and array
-   elements are their base variable (field- and index-insensitive).  A value
-   is the locations it may point to and the procedures it may be: a function
-   [f] is the global variable [f] holding the procedure [f] (Cfalloc), so a
-   call through a pointer reads the procedures at the pointed-to locations,
-   like ItvSem.
+   The abstract semantics is that of "A New Abstract Semantics for Sparrow"
+   (sparrow-sem-v3), on Sparrow's CIL-based IR:
 
-   The pre-analysis runs the same transfer with weak updates to a
-   flow-insensitive fixpoint: its memory is the premem of the access analysis,
-   and the procedures of the callee expression of a call node in it are the
-   call edges. *)
+   - Smashed locations [Loc]: roots (globals [x], locals [x_f], return
+     variables [ret_f], allocation sites [a]) extended by fields and [[*]].
+     The integer domain is the interval domain [Itv].
+   - Abstract locations [Ptr]: for each smashed location a tuple of intervals,
+     one per slot (the size slot of an allocation site, then one index slot
+     per [[*]]).
+   - Values [Val]: integers x locations x procedures x struct values.
+   - The reachability of the abstract state is the dedicated location
+     [Reach], whose value is either bot or the integer 1.  A node that is not
+     reached outputs the bottom memory.
+   - The abstract dump: the return locations of a call [c] are the dedicated
+     location [Dump c], set at [c] (the lvalue's location evaluated at the
+     call, and the callees) and read at the return node of [c].
+
+   Sparrow's IR differs from the IR of the document, and the semantics is
+   adapted as follows.
+   - A call has a return node: the return (assigning [ret_g] to the return
+     locations) and the generic model of library calls happen at the return
+     node, which takes its reachability from the callees' exits (Return) and
+     from the library callees of the call (Lib).
+   - Arrays are inline: the frontend's allocations of declared arrays and
+     structures (static Calloc) and its assignments to array lvalues are no-ops.
+   - malloc becomes an allocation whose value also holds the null pointer (the
+     failure branch of the document's translation).  Its count is read off
+     the size as the document says, or is the size itself when the type is
+     unknown.
+   - The initial memory of the globals: the start node zero-initializes every
+     global defined by the program (and gives any integer to the scalar parts
+     of the globals it only declares); the global procedure's commands then
+     run the initializers.
+   - Variadic user functions bind the formals they have; unions are treated
+     as structures.
+
+   The pre-analysis runs the same transfer with weak updates, and with
+   widening, to a flow-insensitive fixpoint: its memory is the premem of the
+   access analysis, and the procedures of the callee expression of a call
+   node in it are the call edges (and, by the call graph, decide which
+   procedures are recursive, for strong updates). *)
 
 open Sparrow_cil
 open BasicDom
 
+(* ********************** *
+ * Smashed locations      *
+ * ********************** *)
+
 module Loc = struct
-  type t =
+  type root =
     | GVar of string
     | LVar of InterCfg.pid * string
     | Ret of InterCfg.pid
-    | Alloc of string
+    | Site of Node.t
+    | Reach
+    | Dump of Node.t
+
+  (* a field is named by its structure and its name *)
+  type t = Root of root | Field of t * string * string | Elem of t
 
   let compare = compare
 
-  let to_string = function
+  let rec root = function Root r -> r | Field (l, _, _) | Elem l -> root l
+
+  (* the number of slots *)
+  let rec slots = function
+    | Root (Site _) -> 1
+    | Root _ -> 0
+    | Field (l, _, _) -> slots l
+    | Elem l -> slots l + 1
+
+  let string_of_root = function
     | GVar x -> x
     | LVar (p, x) -> p ^ ":" ^ x
-    | Ret p -> p ^ ":@return"
-    | Alloc n -> "alloc@" ^ n
+    | Ret p -> p ^ ":@ret"
+    | Site n -> "@" ^ Node.to_string n
+    | Reach -> "@reach"
+    | Dump n -> "@dump" ^ Node.to_string n
+
+  let rec to_string = function
+    | Root r -> string_of_root r
+    | Field (l, _, f) -> to_string l ^ "." ^ f
+    | Elem l -> to_string l ^ "[*]"
 
   let pp fmt l = Format.pp_print_string fmt (to_string l)
+  let reach = Root Reach
+  let dump c = Root (Dump c)
+  let ret p = Root (Ret p)
 end
 
-module PowLoc = PowDom.MakeCPO (Loc)
+module LocMap = Map.Make (Loc)
+
+(* ********************** *
+ * Abstract locations     *
+ * ********************** *)
+
+(* A tuple with a bot slot is bot, and is not bound. *)
+module Ptr = struct
+  type t = Itv.t list LocMap.t
+
+  let bot = LocMap.empty
+  let is_bot = LocMap.is_empty
+  let tuple slots = if List.exists Itv.is_bot slots then None else Some slots
+
+  let singleton l slots =
+    match tuple slots with Some s -> LocMap.singleton l s | None -> bot
+
+  let var l = LocMap.singleton l []
+  let join = LocMap.union (fun _ a b -> Some (List.map2 Itv.join a b))
+  let widen = LocMap.union (fun _ a b -> Some (List.map2 Itv.widen a b))
+
+  let meet =
+    LocMap.merge (fun _ a b ->
+        match (a, b) with
+        | Some a, Some b -> tuple (List.map2 Itv.meet a b)
+        | _ -> None)
+
+  let narrow =
+    LocMap.merge (fun _ a b ->
+        match (a, b) with
+        | Some a, Some b -> tuple (List.map2 Itv.narrow a b)
+        | _, b -> b)
+
+  let le a b =
+    LocMap.for_all
+      (fun l s ->
+        match LocMap.find_opt l b with
+        | Some s' -> List.for_all2 Itv.le s s'
+        | None -> false)
+      a
+
+  let eq = LocMap.equal (List.equal Itv.eq)
+  let compare = LocMap.compare (List.compare Itv.compare)
+  let fold_keys f p acc = LocMap.fold (fun l _ acc -> f l acc) p acc
+  let single p = if LocMap.cardinal p = 1 then Some (LocMap.choose p) else None
+
+  let to_string p =
+    "{"
+    ^ String.concat ", "
+        (LocMap.fold
+           (fun l s acc ->
+             (Loc.to_string l
+             ^
+             if s = [] then ""
+             else "(" ^ String.concat "," (List.map Itv.to_string s) ^ ")")
+             :: acc)
+           p [])
+    ^ "}"
+
+  let map_keys f p = LocMap.fold (fun l s -> LocMap.add (f l) s) p bot
+
+  (* L.phi *)
+  let field comp fld = map_keys (fun l -> Loc.Field (l, comp, fld))
+
+  (* L[0], or L[z] for an indexing lvalue *)
+  let index z p =
+    LocMap.fold
+      (fun l s acc ->
+        match tuple (s @ [ z ]) with
+        | Some s -> LocMap.add (Loc.Elem l) s acc
+        | None -> acc)
+      p bot
+
+  let decay = index Itv.zero
+
+  let split_last s =
+    match List.rev s with
+    | last :: rest -> (List.rev rest, last)
+    | [] -> invalid_arg "split_last"
+
+  (* L +p z: the last index slot of the array elements; the others go *)
+  let shift p z =
+    LocMap.fold
+      (fun l s acc ->
+        match l with
+        | Loc.Elem _ -> (
+            let t, last = split_last s in
+            match tuple (t @ [ Itv.plus last z ]) with
+            | Some s -> LocMap.add l s acc
+            | None -> acc)
+        | _ -> acc)
+      p bot
+
+  (* L1 -pp L2 *)
+  let diff p1 p2 =
+    LocMap.fold
+      (fun l s acc ->
+        match (l, LocMap.find_opt l p2) with
+        | Loc.Elem _, Some s' ->
+            Itv.join acc (Itv.minus (snd (split_last s)) (snd (split_last s')))
+        | _ -> acc)
+      p1 Itv.bot
+end
+
+(* ********************** *
+ * Abstract values        *
+ * ********************** *)
+
+module SMap = Map.Make (String)
 
 module Val = struct
-  type t = PowLoc.t * PowProc.t
+  type t = {
+    int : Itv.t;
+    ptr : Ptr.t;
+    fn : PowProc.t;
+    str : Ptr.t SMap.t; (* struct name -> its locations *)
+  }
 
-  let compare (a1, b1) (a2, b2) =
-    let c = PowLoc.compare a1 a2 in
-    if c <> 0 then c else PowProc.compare b1 b2
+  let bot = { int = Itv.bot; ptr = Ptr.bot; fn = PowProc.bot; str = SMap.empty }
 
-  let bot = (PowLoc.bot, PowProc.bot)
-  let le (a1, b1) (a2, b2) = PowLoc.le a1 a2 && PowProc.le b1 b2
-  let eq (a1, b1) (a2, b2) = PowLoc.eq a1 a2 && PowProc.eq b1 b2
-  let join (a1, b1) (a2, b2) = (PowLoc.join a1 a2, PowProc.join b1 b2)
-  let meet (a1, b1) (a2, b2) = (PowLoc.meet a1 a2, PowProc.meet b1 b2)
-  let widen = join
-  let narrow = meet
+  let str_op f =
+    SMap.merge (fun _ a b ->
+        match (a, b) with
+        | Some a, Some b ->
+            let p = f a b in
+            if Ptr.is_bot p then None else Some p
+        | Some a, None -> Some (f a Ptr.bot)
+        | None, Some b -> Some (f Ptr.bot b)
+        | None, None -> None)
 
-  let to_string (a, b) =
-    "(" ^ PowLoc.to_string a ^ ", " ^ PowProc.to_string b ^ ")"
+  let lift ip pp fp a b =
+    {
+      int = ip a.int b.int;
+      ptr = pp a.ptr b.ptr;
+      fn = fp a.fn b.fn;
+      str =
+        str_op pp a.str b.str |> SMap.filter (fun _ p -> not (Ptr.is_bot p));
+    }
+
+  let join = lift Itv.join Ptr.join PowProc.join
+  let widen = lift Itv.widen Ptr.widen PowProc.join
+  let meet = lift Itv.meet Ptr.meet PowProc.meet
+  let narrow = lift Itv.narrow Ptr.narrow PowProc.meet
+
+  let le a b =
+    Itv.le a.int b.int && Ptr.le a.ptr b.ptr && PowProc.le a.fn b.fn
+    && SMap.for_all
+         (fun s p ->
+           match SMap.find_opt s b.str with
+           | Some p' -> Ptr.le p p'
+           | None -> Ptr.is_bot p)
+         a.str
+
+  let eq a b =
+    Itv.eq a.int b.int && Ptr.eq a.ptr b.ptr && PowProc.eq a.fn b.fn
+    && SMap.equal Ptr.eq a.str b.str
+
+  let compare a b =
+    let c = Itv.compare a.int b.int in
+    if c <> 0 then c
+    else
+      let c = Ptr.compare a.ptr b.ptr in
+      if c <> 0 then c
+      else
+        let c = PowProc.compare a.fn b.fn in
+        if c <> 0 then c else SMap.compare Ptr.compare a.str b.str
+
+  let to_string v =
+    let parts =
+      (if Itv.is_bot v.int then [] else [ Itv.to_string v.int ])
+      @ (if Ptr.is_bot v.ptr then [] else [ "&" ^ Ptr.to_string v.ptr ])
+      @ (if PowProc.is_empty v.fn then [] else [ PowProc.to_string v.fn ])
+      @ SMap.fold (fun s p acc -> (s ^ "@" ^ Ptr.to_string p) :: acc) v.str []
+    in
+    if parts = [] then "bot" else String.concat " | " parts
 
   let pp fmt v = Format.pp_print_string fmt (to_string v)
-  let of_locs l = (l, PowProc.bot)
-  let of_procs p = (PowLoc.bot, p)
-  let locs = fst
-  let procs = snd
+  let of_int i = { bot with int = i }
+  let of_ptr p = { bot with ptr = p }
+  let of_fn f = { bot with fn = f }
+  let of_str s p = if Ptr.is_bot p then bot else { bot with str = SMap.singleton s p }
+
+  let str_of s v =
+    match SMap.find_opt s v.str with Some p -> p | None -> Ptr.bot
+
+  let may_ptr v = not (Ptr.is_bot v.ptr && PowProc.is_empty v.fn)
+  let one = of_int Itv.one
+  let reachable v = not (Itv.is_bot v.int)
 end
 
-module Dom = InstrumentedMem.Make (MapDom.MakeCPO (Loc) (Val))
+module Raw = MapDom.MakeCPO (Loc) (Val)
+module Dom = InstrumentedMem.Make (Raw)
 module Spec = Spec.Make (Dom)
+
+(* ********************** *
+ * Types                  *
+ * ********************** *)
+
+(* Smashed scalar paths *)
+type step = F of string * string | E
+
+let rec extend l = function
+  | [] -> l
+  | F (c, f) :: p -> extend (Loc.Field (l, c, f)) p
+  | E :: p -> extend (Loc.Elem l) p
+
+let sp_memo : (int, step list list) Hashtbl.t = Hashtbl.create 64
+
+let rec sp typ =
+  match unrollType typ with
+  | TComp (ci, _) -> (
+      match Hashtbl.find_opt sp_memo ci.ckey with
+      | Some paths -> paths
+      | None ->
+          let paths =
+            List.concat_map
+              (fun fi ->
+                List.map (fun p -> F (ci.cname, fi.fname) :: p) (sp fi.ftype))
+              ci.cfields
+          in
+          Hashtbl.add sp_memo ci.ckey paths;
+          paths)
+  | TArray (t, _, _) -> List.map (fun p -> E :: p) (sp t)
+  | TVoid _ | TFun _ -> []
+  | _ -> [ [] ]
+
+let is_scalar typ =
+  match unrollType typ with
+  | TComp _ | TArray _ | TVoid _ | TFun _ -> false
+  | _ -> true
+
+let is_object typ =
+  match unrollType typ with TVoid _ | TFun _ -> false | _ -> true
+
+let rtype global g =
+  match (IntraCfg.get_fd (InterCfg.cfgof global.Global.icfg g)).svar.vtype with
+  | TFun (t, _, _, _) -> t
+  | _ -> voidType
+
+let int_of_exp e =
+  match getInteger (constFold true e) with
+  | Some n -> ( try Some (Cilint.to_int n) with _ -> None)
+  | None -> None
+
+(* ********************** *
+ * Abstract semantics     *
+ * ********************** *)
 
 module Sem = struct
   module Dom = Dom
   module Spec = Spec
 
-  let var vi pid = if vi.vglob then Loc.GVar vi.vname else Loc.LVar (pid, vi.vname)
-  let site node = Loc.Alloc (Node.to_string node)
-  let lookup locs mem = PowLoc.fold (fun l v -> Val.join (Dom.find l mem) v) locs Val.bot
+  type ctx = {
+    mode : AbsSem.update_mode;
+    global : Global.t;
+    pid : InterCfg.pid;
+    node : Node.t;
+  }
 
-  let rec eval pid e mem =
+  let ctx mode global node = { mode; global; pid = Node.get_pid node; node }
+  let weak ctx = { ctx with mode = AbsSem.Weak }
+
+  let var ctx vi =
+    if vi.vglob then Loc.Root (Loc.GVar vi.vname)
+    else Loc.Root (Loc.LVar (ctx.pid, vi.vname))
+
+  let defined global g = not (Global.is_undef g global)
+
+  (* -------- expressions -------- *)
+
+  let load ptr typ mem =
+    match unrollType typ with
+    | TComp (ci, _) -> Val.of_str ci.cname ptr
+    | TArray _ -> Val.of_ptr (Ptr.decay ptr)
+    | TVoid _ | TFun _ -> Val.bot
+    | _ -> Ptr.fold_keys (fun l v -> Val.join (Dom.find l mem) v) ptr Val.bot
+
+  let ints f a b = Val.of_int (f a.Val.int b.Val.int)
+
+  (* 0 or 1 when an operand may be a pointer *)
+  let bool_if_ptr vs =
+    if List.exists Val.may_ptr vs then Itv.of_ints 0 1 else Itv.bot
+
+  let rec eval ctx e mem =
     match e with
-    | Lval lv -> lookup (eval_lv pid lv mem) mem
-    | StartOf lv | AddrOf lv -> Val.of_locs (eval_lv pid lv mem)
-    | UnOp (_, e, _) | CastE (_, _, e) -> eval pid e mem
-    | BinOp ((Lt | Gt | Le | Ge | Eq | Ne | LAnd | LOr), _, _, _) -> Val.bot
-    | BinOp (_, a, b, _) -> Val.join (eval pid a mem) (eval pid b mem)
-    | Question (_, a, b, _) -> Val.join (eval pid a mem) (eval pid b mem)
-    | _ -> Val.bot
+    | Const (CInt (n, _, _)) ->
+        Val.of_int (try Itv.of_int (Cilint.to_int n) with _ -> Itv.top)
+    | Const (CChr c) -> Val.of_int (Itv.of_int (Char.code c))
+    | Const (CEnum (e, _, _)) -> eval ctx e mem
+    | Const _ -> Val.of_int Itv.top
+    | Lval ((host, NoOffset) as lv) when is_fun (typeOfLval lv) -> (
+        (* a function designator *)
+        match host with
+        | Var f -> Val.of_fn (PowProc.singleton f.vname)
+        | Mem e -> eval ctx e mem)
+    | Lval lv -> load (eval_lv ctx lv mem) (typeOfLval lv) mem
+    | AddrOf ((Var f, NoOffset) as lv) when is_fun (typeOfLval lv) ->
+        Val.of_fn (PowProc.singleton f.vname)
+    | AddrOf lv -> Val.of_ptr (eval_lv ctx lv mem)
+    | StartOf lv -> Val.of_ptr (Ptr.decay (eval_lv ctx lv mem))
+    | SizeOf _ | SizeOfE _ | SizeOfStr _ | AlignOf _ | AlignOfE _ ->
+        Val.of_int
+          (match int_of_exp e with Some n -> Itv.of_int n | None -> Itv.top)
+    | UnOp (op, e, _) -> (
+        let v = eval ctx e mem in
+        match op with
+        | Neg -> Val.of_int (Itv.minus Itv.zero v.int)
+        | BNot -> Val.of_int (Itv.unknown_unary v.int)
+        | LNot -> Val.of_int (Itv.join (Itv.l_not v.int) (bool_if_ptr [ v ])))
+    | BinOp (op, a, b, _) -> eval_bop op (eval ctx a mem) (eval ctx b mem)
+    | CastE (_, _, e) -> eval ctx e mem
+    | Question (_, a, b, _) -> Val.join (eval ctx a mem) (eval ctx b mem)
+    | AddrOfLabel _ -> Val.bot
+    | Real _ | Imag _ -> Val.of_int Itv.top
 
-  (* offsets are their base *)
-  and eval_lv pid (host, _) mem =
-    match host with
-    | Var vi -> PowLoc.singleton (var vi pid)
-    | Mem e -> Val.locs (eval pid e mem)
+  and is_fun t = match unrollType t with TFun _ -> true | _ -> false
 
-  let strong_updatable global = function
-    | Loc.GVar _ -> true
-    | Loc.LVar (p, _) -> not (Global.is_rec p global)
-    | Loc.Ret _ | Loc.Alloc _ -> false
+  and eval_bop op a b =
+    match op with
+    | PlusA -> ints Itv.plus a b
+    | MinusA -> ints Itv.minus a b
+    | Mult -> ints Itv.times a b
+    | Div -> ints Itv.divide a b
+    | Shiftlt -> ints Itv.l_shift a b
+    | Mod | Shiftrt | BAnd | BXor | BOr -> ints Itv.unknown_binary a b
+    | Lt | Gt | Le | Ge | Eq | Ne | LAnd | LOr ->
+        let f =
+          match op with
+          | Lt -> Itv.lt_itv
+          | Gt -> Itv.gt_itv
+          | Le -> Itv.le_itv
+          | Ge -> Itv.ge_itv
+          | Eq -> Itv.eq_itv
+          | Ne -> Itv.ne_itv
+          | LAnd -> Itv.l_and
+          | _ -> Itv.l_or
+        in
+        Val.of_int (Itv.join (f a.int b.int) (bool_if_ptr [ a; b ]))
+    | PlusPI | IndexPI -> Val.of_ptr (Ptr.shift a.ptr b.int)
+    | MinusPI -> Val.of_ptr (Ptr.shift a.ptr (Itv.minus Itv.zero b.int))
+    | MinusPP -> Val.of_int (Ptr.diff a.ptr b.ptr)
 
-  let update mode global locs v mem =
-    if
-      mode = AbsSem.Strong
-      && PowLoc.cardinal locs = 1
-      && strong_updatable global (PowLoc.choose locs)
-    then Dom.add (PowLoc.choose locs) v mem
-    else PowLoc.fold (fun l mem -> Dom.weak_add l v mem) locs mem
-
-  let defined global procs =
-    PowProc.filter (fun p -> not (Global.is_undef p global)) procs
-
-  let callees global pid f mem = defined global (Val.procs (eval pid f mem))
-
-  let user_call mode global pid f args mem =
-    let targets = callees global pid f mem in
-    let vs = List.map (fun e -> eval pid e mem) args in
-    let groups =
-      PowProc.fold
-        (fun t gs ->
-          let formals =
-            List.map
-              (fun x -> Loc.LVar (t, x.vname))
-              (InterCfg.argsof global.Global.icfg t)
-          in
-          if List.length formals = List.length vs then BatSet.add formals gs
-          else gs)
-        targets BatSet.empty
+  and eval_lv ctx (host, off) mem =
+    let base =
+      match host with
+      | Var vi -> Ptr.var (var ctx vi)
+      | Mem e -> (eval ctx e mem).ptr
     in
-    let mode = if BatSet.cardinal groups > 1 then AbsSem.Weak else mode in
-    BatSet.fold
-      (fun formals mem ->
-        List.fold_left2
-          (fun mem l v -> update mode global (PowLoc.singleton l) v mem)
-          mem formals vs)
-      groups mem
+    eval_offset ctx base off mem
+
+  and eval_offset ctx p off mem =
+    match off with
+    | NoOffset -> p
+    | Field (fi, off) ->
+        eval_offset ctx (Ptr.field fi.fcomp.cname fi.fname p) off mem
+    | Index (e, off) ->
+        eval_offset ctx (Ptr.index (eval ctx e mem).int p) off mem
+
+  (* -------- update -------- *)
+
+  let is_strong ctx ptr =
+    match Ptr.single ptr with
+    | Some (l, []) -> (
+        match Loc.root l with
+        | Loc.GVar _ | Loc.Ret _ | Loc.Reach | Loc.Dump _ -> true
+        | Loc.LVar (p, _) -> not (Global.is_rec p ctx.global)
+        | Loc.Site _ -> false)
+    | _ -> false
+
+  (* The updates of storing a value of type [typ] to [ptr]: [src path] is
+     the value of the scalar part at the path, read before any update. *)
+  let updates ctx ptr typ src =
+    let strong = ctx.mode = AbsSem.Strong && is_strong ctx ptr in
+    let paths = sp typ in
+    Ptr.fold_keys
+      (fun l acc ->
+        List.fold_left
+          (fun acc p -> (extend l p, strong && not (List.mem E p), src p) :: acc)
+          acc paths)
+      ptr []
+
+  let apply ups mem =
+    List.fold_left
+      (fun mem (l, strong, v) ->
+        if strong then Dom.add l v mem else Dom.weak_add l v mem)
+      mem (List.rev ups)
+
+  (* the source of a stored value: itself, or the fields of a struct value *)
+  let source typ v mem =
+    match unrollType typ with
+    | TComp (ci, _) ->
+        let p = Val.str_of ci.cname v in
+        let tbl = Hashtbl.create 8 in
+        fun path ->
+          (match Hashtbl.find_opt tbl path with
+          | Some v -> v
+          | None ->
+              let v =
+                Ptr.fold_keys
+                  (fun l acc -> Val.join (Dom.find (extend l path) mem) acc)
+                  p Val.bot
+              in
+              Hashtbl.add tbl path v;
+              v)
+    | _ -> fun _ -> v
+
+  let store ctx ptr typ v mem =
+    let src = source typ v mem in
+    apply (updates ctx ptr typ src) mem
+
+  let update ctx l v mem =
+    if ctx.mode = AbsSem.Strong then Dom.add l v mem else Dom.weak_add l v mem
+
+  let fail ctx mem = if ctx.mode = AbsSem.Strong then Dom.bot else mem
+  let set_reach ctx mem = update ctx Loc.reach Val.one mem
+  let reachable mem = Val.reachable (Dom.find Loc.reach mem)
+
+  (* -------- library calls -------- *)
+
+  (* The generic model of an unknown function at the call [c]: the value
+     stored to the return locations, and the updates of the new block. *)
+  let lib ctx c lv_typ =
+    match unrollType lv_typ with
+    | TPtr (t, _) when is_object t ->
+        let blk = Loc.Elem (Loc.Root (Loc.Site c)) in
+        let p = Ptr.singleton blk [ Itv.pos; Itv.zero ] in
+        let fill = updates ctx p t (fun _ -> Val.of_int Itv.top) in
+        ({ (Val.of_ptr p) with int = Itv.zero }, fill)
+    | _ -> (Val.of_int Itv.top, [])
+
+  (* -------- commands -------- *)
+
+  let alloc_count ctx e mem =
+    match e with
+    | SizeOf _ | SizeOfE _ | CastE (_, _, (SizeOf _ | SizeOfE _)) -> Itv.one
+    | BinOp (Mult, (SizeOf _ | SizeOfE _), e', _)
+    | BinOp (Mult, e', (SizeOf _ | SizeOfE _), _) ->
+        (eval ctx e' mem).int
+    | _ -> (eval ctx e mem).int
+
+  let assume ctx e mem =
+    let v = eval ctx e mem in
+    let may_true =
+      Val.may_ptr v || not (Itv.is_bot (Itv.prune Ne v.int Itv.zero))
+    in
+    if not may_true then fail ctx mem
+    else
+      let mem = set_reach ctx mem in
+      let negate = function
+        | Lt -> Ge
+        | Ge -> Lt
+        | Gt -> Le
+        | Le -> Gt
+        | Eq -> Ne
+        | Ne -> Eq
+        | op -> op
+      in
+      let target =
+        match e with
+        | BinOp (((Lt | Gt | Le | Ge | Eq | Ne) as op), Lval lv, e', _) ->
+            Some (op, lv, e')
+        | UnOp (LNot, BinOp (((Lt | Gt | Le | Ge | Eq | Ne) as op), Lval lv, e', _), _)
+          ->
+            Some (negate op, lv, e')
+        | _ -> None
+      in
+      match target with
+      | Some (op, lv, e') -> (
+          match unrollType (typeOfLval lv) with
+          | TInt _ | TEnum _ -> (
+              let p = eval_lv ctx lv mem in
+              match Ptr.single p with
+              | Some (l, []) when is_strong ctx p ->
+                  let w = Dom.find l mem in
+                  let z = Itv.prune op w.int (eval ctx e' mem).int in
+                  update ctx l { w with int = z } mem
+              | _ -> mem)
+          | _ -> mem)
+      | None -> mem
+
+  let has_return ctx node =
+    try
+      ignore (InterCfg.returnof node ctx.global.Global.icfg);
+      true
+    with _ -> false
+
+  let call ctx (lvo, f, args) mem =
+    let icfg = ctx.global.Global.icfg in
+    let fns = (eval ctx f mem).fn in
+    let lptr =
+      match lvo with Some lv -> eval_lv ctx lv mem | None -> Ptr.bot
+    in
+    let vs = List.map (fun e -> eval ctx e mem) args in
+    let binds =
+      PowProc.fold
+        (fun g acc ->
+          if not (defined ctx.global g) then acc
+          else
+            let formals = InterCfg.argsof icfg g in
+            let variadic =
+              match
+                unrollType (IntraCfg.get_fd (InterCfg.cfgof icfg g)).svar.vtype
+              with
+              | TFun (_, _, va, _) -> va
+              | _ -> false
+            in
+            let nf = List.length formals and na = List.length vs in
+            if nf = na || (variadic && na > nf) then
+              List.concat
+                (List.mapi
+                   (fun i x ->
+                     let v = List.nth vs i in
+                     updates ctx
+                       (Ptr.var (Loc.Root (Loc.LVar (g, x.vname))))
+                       x.vtype (source x.vtype v mem))
+                   formals)
+              @ acc
+            else acc)
+        fns []
+    in
+    let mem = apply binds mem in
+    if has_return ctx ctx.node then
+      update ctx (Loc.dump ctx.node) { (Val.of_ptr lptr) with fn = fns } mem
+    else
+      (* no return node (a synthetic call): the library callees here *)
+      match lvo with
+      | Some lv when PowProc.exists (fun g -> not (defined ctx.global g)) fns ->
+          let typ = typeOfLval lv in
+          let v, fill = lib ctx ctx.node typ in
+          apply (fill @ updates ctx lptr typ (fun _ -> v)) mem
+      | _ -> mem
+
+  (* The return node of the call [c]: the return from the user callees
+     (reached if a callee's exit is) and the library callees. *)
+  let return ctx mem =
+    let icfg = ctx.global.Global.icfg in
+    let c = InterCfg.callof ctx.node icfg in
+    let d = Dom.find (Loc.dump c) mem in
+    let user = PowProc.filter (defined ctx.global) d.fn in
+    let lib_fns = PowProc.diff d.fn user in
+    (* the reachability that arrives from the exits, not a use of this node *)
+    let returned = Val.reachable (Raw.find Loc.reach mem) in
+    let user = if returned then user else PowProc.empty in
+    let has_lib = not (PowProc.is_empty lib_fns) in
+    if PowProc.is_empty user && not has_lib then fail ctx mem
+    else
+      let mem = set_reach ctx mem in
+      match InterCfg.cmdof icfg c with
+      | IntraCfg.Cmd.Ccall (Some lv, _, _, _) ->
+          let lptr = d.ptr in
+          let sources =
+            PowProc.fold
+              (fun g acc ->
+                let t = rtype ctx.global g in
+                if is_object t then
+                  let v = load (Ptr.var (Loc.ret g)) t mem in
+                  (t, source t v mem) :: acc
+                else acc)
+              user []
+          in
+          let sources, fill =
+            if has_lib then
+              let t = typeOfLval lv in
+              let v, fill = lib ctx c t in
+              ((t, fun _ -> v) :: sources, fill)
+            else (sources, [])
+          in
+          let ups =
+            match sources with
+            | [] -> []
+            | [ (t, src) ] -> updates ctx lptr t src
+            | (t, _) :: _ when List.for_all (fun (t, _) -> is_scalar t) sources
+              ->
+                updates ctx lptr t (fun p ->
+                    List.fold_left
+                      (fun v (_, src) -> Val.join v (src p))
+                      Val.bot sources)
+            | _ ->
+                List.concat_map
+                  (fun (t, src) -> updates (weak ctx) lptr t src)
+                  sources
+          in
+          apply (fill @ ups) mem
+      | _ -> mem
+
+  (* -------- the initial memory -------- *)
+
+  let start ctx mem =
+    let defined_vars = Hashtbl.create 257 in
+    List.iter
+      (function
+        | GVar (vi, _, _) -> Hashtbl.replace defined_vars vi.vname () | _ -> ())
+      ctx.global.Global.file.globals;
+    let seen = Hashtbl.create 257 in
+    let ups =
+      List.fold_left
+        (fun acc g ->
+          match g with
+          | GVar (vi, _, _) | GVarDecl (vi, _)
+            when (not (is_fun vi.vtype)) && not (Hashtbl.mem seen vi.vname) ->
+              Hashtbl.add seen vi.vname ();
+              let v =
+                if Hashtbl.mem defined_vars vi.vname then Val.of_int Itv.zero
+                else Val.of_int Itv.top
+              in
+              updates ctx (Ptr.var (var ctx vi)) vi.vtype (fun _ -> v) @ acc
+          | _ -> acc)
+        [] ctx.global.Global.file.globals
+    in
+    apply ups mem |> set_reach ctx
+
+  (* -------- nodes -------- *)
+
+  (* whether the transfer of a node consults the reachability: the nodes
+     that define nothing but what flows through them do not *)
+  let checks_reach global node =
+    let icfg = global.Global.icfg in
+    let cfgnode = Node.get_cfgnode node in
+    match InterCfg.cmdof icfg node with
+    | IntraCfg.Cmd.Cskip ->
+        IntraCfg.is_entry cfgnode || IntraCfg.is_exit cfgnode
+    | IntraCfg.Cmd.Creturn (None, _) | IntraCfg.Cmd.Casm _ -> false
+    | IntraCfg.Cmd.Calloc (_, _, true, _)
+    | IntraCfg.Cmd.Calloc (_, IntraCfg.Cmd.Struct _, _, _)
+    | IntraCfg.Cmd.Cfalloc _ ->
+        false
+    | _ -> true
+
+  let transfer ctx mem =
+    let icfg = ctx.global.Global.icfg in
+    match InterCfg.cmdof icfg ctx.node with
+    | IntraCfg.Cmd.Cset (lv, e, _) -> (
+        match unrollType (typeOfLval lv) with
+        | TArray _ -> mem (* the frontend's array allocation *)
+        | t -> store ctx (eval_lv ctx lv mem) t (eval ctx e mem) mem)
+    | IntraCfg.Cmd.Calloc (lv, IntraCfg.Cmd.Array e, false, _) ->
+        let m = Itv.prune Ge (alloc_count ctx e mem) Itv.one in
+        let p =
+          Ptr.singleton (Loc.Elem (Loc.Root (Loc.Site ctx.node))) [ m; Itv.zero ]
+        in
+        let v = { (Val.of_ptr p) with int = Itv.zero } in
+        store ctx (eval_lv ctx lv mem) (typeOfLval lv) v mem
+    | IntraCfg.Cmd.Csalloc (lv, s, _) ->
+        let blk = Loc.Elem (Loc.Root (Loc.Site ctx.node)) in
+        let n = String.length s in
+        let chars =
+          String.fold_left
+            (fun i c -> Itv.join i (Itv.of_int (Char.code c)))
+            Itv.zero s
+        in
+        let p = Ptr.singleton blk [ Itv.of_int (n + 1); Itv.zero ] in
+        Dom.weak_add blk (Val.of_int chars) mem
+        |> store ctx (eval_lv ctx lv mem) (typeOfLval lv) (Val.of_ptr p)
+    | IntraCfg.Cmd.Cassume (e, _) -> assume ctx e mem
+    | IntraCfg.Cmd.Ccall (lvo, f, args, _) -> call ctx (lvo, f, args) mem
+    | IntraCfg.Cmd.Creturn (Some e, _) ->
+        let t = rtype ctx.global ctx.pid in
+        store ctx (Ptr.var (Loc.ret ctx.pid)) t (eval ctx e mem) mem
+    | IntraCfg.Cmd.Cskip when IntraCfg.is_exit (Node.get_cfgnode ctx.node) ->
+        set_reach ctx mem
+    | _ -> mem
 
   let run mode _spec node (mem, global) =
-    let pid = Node.get_pid node in
-    let icfg = global.Global.icfg in
+    let ctx = ctx mode global node in
     let mem =
-      match InterCfg.cmdof icfg node with
-      | IntraCfg.Cmd.Cset (lv, e, _) ->
-          update mode global (eval_lv pid lv mem) (eval pid e mem) mem
-      | IntraCfg.Cmd.Calloc (lv, IntraCfg.Cmd.Array _, false, _)
-      | IntraCfg.Cmd.Csalloc (lv, _, _) ->
-          update mode global (eval_lv pid lv mem)
-            (Val.of_locs (PowLoc.singleton (site node)))
-            mem
-      (* a declared array or structure is its variable *)
-      | IntraCfg.Cmd.Calloc (_, _, _, _) -> mem
-      | IntraCfg.Cmd.Cfalloc (lv, fd, _) ->
-          update mode global (eval_lv pid lv mem)
-            (Val.of_procs (PowProc.singleton fd.svar.vname))
-            mem
-      | IntraCfg.Cmd.Ccall (lvo, (Lval (Var f, NoOffset)), args, _)
-        when Global.is_undef f.vname global -> (
-          (* a library function: the result may be a block it allocates
-             (realloc, calloc, strdup, ...: one allocation site per call) or
-             any argument (which are read even without a result, for what
-             observes them, such as sparrow_print) *)
-          let v =
-            List.fold_left
-              (fun v e -> Val.join v (eval pid e mem))
-              (Val.of_locs (PowLoc.singleton (site node)))
-              args
-          in
-          match lvo with
-          | None -> mem
-          | Some lv -> update mode global (eval_lv pid lv mem) v mem)
-      | IntraCfg.Cmd.Ccall (_, f, args, _) -> user_call mode global pid f args mem
-      | IntraCfg.Cmd.Creturn (Some e, _) ->
-          update AbsSem.Weak global (PowLoc.singleton (Loc.Ret pid)) (eval pid e mem) mem
-      | IntraCfg.Cmd.Cskip when InterCfg.is_returnnode node icfg -> (
-          match InterCfg.cmdof icfg (InterCfg.callof node icfg) with
-          | IntraCfg.Cmd.Ccall (Some lv, f, _, _) ->
-              let rets =
-                PowProc.fold
-                  (fun t -> PowLoc.add (Loc.Ret t))
-                  (callees global pid f mem) PowLoc.empty
-              in
-              if PowLoc.is_empty rets then mem
-              else update AbsSem.Weak global (eval_lv pid lv mem) (lookup rets mem) mem
-          | _ -> mem)
-      | IntraCfg.Cmd.Creturn (None, _)
-      | IntraCfg.Cmd.Cassume _ | IntraCfg.Cmd.Casm _ | IntraCfg.Cmd.Cskip ->
-          mem
-      | _ -> invalid_arg "sparchAnalysis: run"
+      if Node.equal node InterCfg.start_node then start ctx mem
+      else if InterCfg.is_returnnode node global.Global.icfg then return ctx mem
+      else if not (checks_reach global node) then mem
+      else if not (reachable mem) then fail ctx mem
+      else transfer ctx mem
     in
     (mem, global)
 
@@ -190,6 +770,14 @@ module Sem = struct
 end
 
 module Analysis = SparseAnalysis.Make (Sem)
+
+let () =
+  Analysis.variable_of :=
+    fun l ->
+      match Loc.root l with
+      | Loc.LVar (p, x) -> Some (p, x)
+      | Loc.Ret p -> Some (p, "__return__")
+      | _ -> None
 
 (* ************* *
  * Pre-analysis  *
@@ -201,12 +789,14 @@ let rec fixpoint nodes k (mem, global) =
       (fun mem node -> fst (Sem.run AbsSem.Weak Spec.empty node (mem, global)))
       mem nodes
   in
-  if Dom.le mem' mem then (k, mem) else fixpoint nodes (k + 1) (mem', global)
+  if Raw.le mem' mem then (k, mem)
+  else fixpoint nodes (k + 1) (Raw.widen mem mem', global)
 
 let callees_at global mem node =
   match InterCfg.cmdof global.Global.icfg node with
   | IntraCfg.Cmd.Ccall (_, f, _, _) ->
-      Sem.callees global (Node.get_pid node) f mem
+      let ctx = Sem.ctx AbsSem.Weak global node in
+      PowProc.filter (Sem.defined global) (Sem.eval ctx f mem).fn
   | _ -> PowProc.empty
 
 let pre_analysis (global : Global.t) =
@@ -214,7 +804,8 @@ let pre_analysis (global : Global.t) =
   let k, mem = fixpoint nodes 1 (Dom.bot, global) in
   Vocab.my_prerr_endline
     ("pre-analysis: " ^ string_of_int k ^ " rounds, "
-    ^ string_of_int (Dom.cardinal mem) ^ " bound locations");
+    ^ string_of_int (Dom.cardinal mem)
+    ^ " bound locations");
   let icfg, callgraph =
     List.fold_left
       (fun (icfg, cg) node ->
@@ -225,7 +816,8 @@ let pre_analysis (global : Global.t) =
                 CallGraph.add_edge (Node.get_pid node) callee cg ))
             (callees_at global mem node) (icfg, cg)
         else (icfg, cg))
-      (global.icfg, global.callgraph) nodes
+      (global.icfg, global.callgraph)
+      nodes
   in
   let global =
     { global with icfg; callgraph = CallGraph.compute_trans_calls callgraph }
@@ -237,12 +829,7 @@ let pre_analysis (global : Global.t) =
  * Main analysis *
  * ************* *)
 
-let locset mem =
-  Dom.foldi
-    (fun l v s -> PowLoc.union (Val.locs v) (PowLoc.add l s))
-    mem PowLoc.empty
-
 let do_analysis (global, premem) =
-  let locset = locset premem in
+  let locset = Dom.keys premem in
   let spec = { Spec.empty with Spec.locset; locset_fs = locset; premem } in
   Analysis.perform spec global

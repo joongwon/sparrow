@@ -5,7 +5,6 @@ open Sparrow_cil
 open BasicDom
 open SparchAnalysis
 
-let check_pre = ref false
 let dump = ref false
 let dump_proc = ref ""
 let save = ref ""
@@ -13,9 +12,6 @@ let load = ref ""
 
 let opts =
   [
-    ( "-check_pre",
-      Arg.Set check_pre,
-      " Check that the call edges contain those of the interval pre-analysis" );
     ("-dump", Arg.Set dump, " Print the input memory of every node");
     ( "-dump_proc",
       Arg.Set_string dump_proc,
@@ -29,15 +25,6 @@ let opts =
   ]
   @ Options.opts
 
-let call_edges (global : Global.t) =
-  InterCfg.nodesof global.icfg
-  |> List.filter (fun n -> InterCfg.is_callnode n global.icfg)
-  |> List.concat_map (fun n ->
-         InterCfg.ProcSet.elements (InterCfg.get_callees n global.icfg)
-         |> List.map (fun p -> (n, p)))
-
-let itv_global = ref None
-
 let report (global : Global.t) premem inputof outputof =
   let nodes = InterCfg.nodesof global.icfg |> List.sort Node.compare in
   (* the flow-sensitive memories are below the flow-insensitive one *)
@@ -48,6 +35,41 @@ let report (global : Global.t) premem inputof outputof =
   in
   Printf.printf "nodes whose input is not below the pre-analysis memory: %d\n"
     (List.length above);
+  (* the first few locations above, and whether only their integers are *)
+  let shown = ref 0 in
+  List.iter
+    (fun n ->
+      Dom.iter
+        (fun l v ->
+          let w = Dom.find l premem in
+          if not (Val.le v w) then begin
+            (* the locations and procedures, without the intervals *)
+            let keys p = Ptr.fold_keys (fun l acc -> l :: acc) p [] in
+            let sub a b = List.for_all (fun l -> List.mem l (keys b)) (keys a) in
+            let ints_only =
+              sub v.Val.ptr w.Val.ptr
+              && PowProc.le v.Val.fn w.Val.fn
+              && SMap.for_all (fun s p -> sub p (Val.str_of s w)) v.Val.str
+            in
+            if !shown < 20 || not ints_only then
+              Printf.printf "  above at %s: %s = %s / %s%s\n" (Node.to_string n)
+                (Loc.to_string l) (Val.to_string v) (Val.to_string w)
+                (if ints_only then "" else "  (LOCATIONS ABOVE)");
+            incr shown
+          end)
+        (Analysis.Table.find n inputof))
+    above;
+  (* the nodes that consult the reachability and are not reached *)
+  let checking = List.filter (Sem.checks_reach global) nodes in
+  let unreached =
+    List.filter
+      (fun n ->
+        (not (InterCfg.is_returnnode n global.icfg))
+        && not (Val.reachable (Raw.find Loc.reach (Analysis.Table.find n inputof))))
+      checking
+  in
+  Printf.printf "nodes not reached: %d of %d that consult the reachability\n"
+    (List.length unreached) (List.length checking);
   (* callees at the calls through pointers *)
   let indirect, fs, fi, narrower =
     List.fold_left
@@ -59,18 +81,12 @@ let report (global : Global.t) premem inputof outputof =
             let a = callees_at global (Analysis.Table.find n inputof) n in
             let b = callees_at global premem n in
             let ca = PowProc.cardinal a and cb = PowProc.cardinal b in
-            Printf.printf "  call %s %s (input binds %d): %s / %s\n" (Node.to_string n)
-              (CilHelper.s_location (IntraCfg.Cmd.location_of (InterCfg.cmdof global.icfg n)))
+            Printf.printf "  call %s %s (input binds %d): %s / %s\n"
+              (Node.to_string n)
+              (CilHelper.s_location
+                 (IntraCfg.Cmd.location_of (InterCfg.cmdof global.icfg n)))
               (Dom.cardinal (Analysis.Table.find n inputof))
               (PowProc.to_string a) (PowProc.to_string b);
-            Option.iter
-              (fun (itv : Global.t) ->
-                Printf.printf "    interval pre-analysis: %s\n"
-                  (try
-                     InterCfg.ProcSet.elements (InterCfg.get_callees n itv.icfg)
-                     |> String.concat ","
-                   with _ -> "-"))
-              !itv_global;
             (k + 1, fs + ca, fi + cb, if ca < cb then narrower + 1 else narrower)
         | _ -> (k, fs, fi, narrower))
       (0, 0, 0, 0) nodes
@@ -82,16 +98,19 @@ let report (global : Global.t) premem inputof outputof =
   List.iter
     (fun n ->
       let mem = Analysis.Table.find n inputof in
+      let ctx = Sem.ctx AbsSem.Strong global n in
       let pid = Node.get_pid n in
       match InterCfg.cmdof global.icfg n with
       | IntraCfg.Cmd.Ccall (_, Lval (Var f, NoOffset), args, loc)
         when f.vname = "sparrow_print" ->
+          let reached = Val.reachable (Raw.find Loc.reach mem) in
           List.iter
             (fun e ->
               Printf.printf "sparrow_print %s @%s: %s  (flow-insensitive: %s)\n"
                 (CilHelper.s_exp e) (CilHelper.s_location loc)
-                (Val.to_string (Sem.eval pid e mem))
-                (Val.to_string (Sem.eval pid e premem)))
+                (if reached then Val.to_string (Sem.eval ctx e mem)
+                 else "unreached")
+                (Val.to_string (Sem.eval ctx e premem)))
             args
       | cmd ->
           if !dump then
@@ -103,9 +122,10 @@ let report (global : Global.t) premem inputof outputof =
             let own m =
               Dom.foldi
                 (fun l v acc ->
-                  match l with
-                  | Loc.LVar (p, _) | Loc.Ret p when p = pid ->
+                  match Loc.root l with
+                  | (Loc.LVar (p, _) | Loc.Ret p) when p = pid ->
                       (Loc.to_string l ^ "=" ^ Val.to_string v) :: acc
+                  | Loc.Reach -> ("@reach=" ^ Val.to_string v) :: acc
                   | _ -> acc)
                 m []
               |> String.concat "; "
@@ -116,14 +136,14 @@ let report (global : Global.t) premem inputof outputof =
               (own (Analysis.Table.find n outputof));
             match cmd with
             | IntraCfg.Cmd.Cset (_, e, _) ->
-                Printf.printf "  rhs: %s\n" (Val.to_string (Sem.eval pid e mem))
+                Printf.printf "  rhs: %s\n" (Val.to_string (Sem.eval ctx e mem))
             | _ -> ()
           end)
     nodes
 
 (* The saved result: the header guards against a file of another build's
    format. *)
-let header = "SPARROW-SPARCH-STATE 1 " ^ Sys.ocaml_version
+let header = "SPARROW-SPARCH-STATE 2 " ^ Sys.ocaml_version
 
 type state = {
   global : Global.t;
@@ -150,28 +170,9 @@ let analyze () =
   Sparrow_cil.initCIL ();
   let file = Frontend.parse () |> Frontend.makeCFGinfo in
   let global = Global.init file in
-  (* The call graph is imperative and shared by the copies of [global]: the
-     interval pre-analysis, when checked against, runs first. *)
-  let itv =
-    if !check_pre then
-      Some (StepManager.stepf true "Interval pre-analysis" PreAnalysis.perform global)
-    else None
-  in
   let global, premem =
     StepManager.stepf true "Sparch pre-analysis" pre_analysis global
   in
-  itv_global := itv;
-  Option.iter
-    (fun itv ->
-      let ours = call_edges global in
-      let theirs = call_edges itv in
-      let missing = List.filter (fun e -> not (List.mem e ours)) theirs in
-      List.iter
-        (fun (n, p) -> prerr_endline ("missing: " ^ Node.to_string n ^ " -> " ^ p))
-        missing;
-      Printf.printf "check_pre: %d interval call edges, %d missing; %d call edges\n"
-        (List.length theirs) (List.length missing) (List.length ours))
-    itv;
   let global, inputof, outputof =
     StepManager.stepf true "Sparch sparse analysis" do_analysis (global, premem)
   in
@@ -182,6 +183,9 @@ let analyze () =
 
 let () =
   Printexc.record_backtrace true;
+  (* the commands as they are: no merging of array initializations into
+     calls of sparrow_array_init *)
+  Options.optil := false;
   Arg.parse (Arg.align opts) Frontend.args "Usage: sparch [options] files";
   let st = if !load <> "" then load_state !load else analyze () in
   report st.global st.premem st.inputof st.outputof
