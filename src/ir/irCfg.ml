@@ -10,12 +10,15 @@
      stays a CIL constant;
    - no function allocation (Cfalloc): a function name is a CIL expression;
    - no calls of sparrow_arg and sparrow_opt for the arguments of main;
-   - malloc and alloca become an allocation of the size given, without the
-     nested allocations of the fields of a structure and without retyping the
-     lvalue;
+   - malloc and alloca become an allocation of a count of objects of a type,
+     read off the size as Sparrow reads it, without the nested allocations of
+     the fields of a structure and without retyping the lvalue (the
+     allocation may fail and store null, in the semantics);
    - no merging of array initializations into sparrow_array_init calls;
    - the global procedure runs the initializers of the globals only, without
-     their storage, zero initialization and functions.
+     their storage, zero initialization and functions;
+   - a library function (declared, not defined) has a synthetic body that
+     returns any value of its result type (Cretany), as in the document.
    The nodes are Sparrow's (IntraCfg.Node), the identity of nodes the sparse
    framework takes. *)
 
@@ -33,10 +36,12 @@ module Cmd = struct
     | CLoop of location
     (* final graph has the following cmds only *)
     | Cset of lval * exp * location
-    | Calloc of lval * exp * location (* the lvalue, the size in bytes *)
+    | Calloc of lval * exp * typ * location
+      (* the lvalue, the count of objects and their type *)
     | Cassume of exp * location
     | Ccall of lval option * exp * exp list * location
     | Creturn of exp option * location
+    | Cretany of typ * location (* return any value of the type *)
     | Casm of
         attributes
         * string list
@@ -60,13 +65,15 @@ module Cmd = struct
     match c with
     | Cinstr instrs -> s_instrs instrs
     | Cset (lv, e, _) -> "set(" ^ s_lv lv ^ "," ^ s_exp e ^ ")"
-    | Calloc (lv, e, _) -> "alloc(" ^ s_lv lv ^ ",[" ^ s_exp e ^ "])"
+    | Calloc (lv, e, t, _) ->
+        "alloc(" ^ s_lv lv ^ "," ^ s_exp e ^ "," ^ s_type t ^ ")"
     | Ccall (Some lv, fexp, params, _) ->
         s_lv lv ^ ":= call(" ^ s_exp fexp ^ ", " ^ s_exps params ^ ")"
     | Ccall (None, fexp, params, _) ->
         "call(" ^ s_exp fexp ^ s_exps params ^ ")"
     | Creturn (Some e, _) -> "return " ^ s_exp e
     | Creturn (None, _) -> "return"
+    | Cretany (t, _) -> "return any " ^ s_type t
     | Cif (e, b1, b2, loc) -> "if"
     | Cassume (e, loc) -> "assume(" ^ s_exp e ^ ")"
     | CLoop _ -> "loop"
@@ -76,8 +83,8 @@ module Cmd = struct
   let location_of : t -> Sparrow_cil.location =
    fun c ->
     match c with
-    | Cset (_, _, l) | Calloc (_, _, l) | Ccall (_, _, _, l) -> l
-    | Creturn (_, l) -> l
+    | Cset (_, _, l) | Calloc (_, _, _, l) | Ccall (_, _, _, l) -> l
+    | Creturn (_, l) | Cretany (_, l) -> l
     | Cassume (_, l) -> l
     | _ -> Sparrow_cil.locUnknown
 end
@@ -334,7 +341,29 @@ let flatten_instructions : t -> t =
       | _ -> g)
     g g
 
-(** malloc and alloca become an allocation of the size given *)
+(* The count and the type of the objects of an allocation of [size] bytes,
+   read off as Sparrow reads it: 1 object of type T for sizeof(T), e' for
+   sizeof(T) * e' (or e' * sizeof(T)), and otherwise [size] characters. *)
+let alloc_of size =
+  let rec strip = function CastE (_, _, e) -> strip e | e -> e in
+  let sizeof e =
+    match strip e with
+    | SizeOf t -> Some t
+    | SizeOfE e -> Some (typeOf e)
+    | _ -> None
+  in
+  match sizeof size with
+  | Some t -> (Sparrow_cil.one, t)
+  | None -> (
+      match strip size with
+      | BinOp (Mult, a, b, _) -> (
+          match (sizeof a, sizeof b) with
+          | Some t, _ -> (b, t)
+          | None, Some t -> (a, t)
+          | None, None -> (size, charType))
+      | _ -> (size, charType))
+
+(** malloc and alloca become an allocation *)
 let transform_allocs : t -> t =
  fun g ->
   fold_node
@@ -343,7 +372,8 @@ let transform_allocs : t -> t =
       | Cmd.Ccall (Some lv, Lval (Var varinfo, _), size :: _, loc) ->
           let name = SourceName.of_varinfo varinfo in
           if name = "malloc" || name = "__builtin_alloca" then
-            add_cmd n (Cmd.Calloc (lv, size, loc)) g
+            let count, typ = alloc_of size in
+            add_cmd n (Cmd.Calloc (lv, count, typ, loc)) g
           else g
       | _ -> g)
     g g
@@ -479,6 +509,33 @@ let init : Sparrow_cil.fundec -> Sparrow_cil.location -> t =
   |> generate_assumes |> flatten_instructions |> remove_if_loop
   |> transform_allocs |> remove_empty_nodes |> insert_return_nodes
   |> insert_return_before_exit
+
+(** The synthetic body of a library function [f]: it returns any value of
+    its result type, [entry -> return any -> exit], or [entry -> exit] when it
+    returns nothing.  Its formals are made from its type. *)
+let library : Sparrow_cil.varinfo -> t =
+ fun f ->
+  let fd = emptyFunction f.vname in
+  (match unrollType f.vtype with
+  | TFun (rt, Some args, va, a) ->
+      (* the formals, named after their position when the type names none *)
+      let args =
+        List.mapi
+          (fun i (n, t, a) -> ((if n = "" then "arg" ^ string_of_int i else n), t, a))
+          args
+      in
+      setFunctionTypeMakeFormals fd (TFun (rt, Some args, va, a))
+  | _ -> (* no prototype: no formals *) fd.svar.vtype <- f.vtype);
+  let rtype =
+    match unrollType f.vtype with TFun (t, _, _, _) -> t | _ -> voidType
+  in
+  let g = empty fd in
+  if isVoidType rtype then add_edge Node.entry Node.exit g
+  else
+    let n = Node.make () in
+    g
+    |> add_node_with_cmd n (Cmd.Cretany (rtype, f.vdecl))
+    |> add_edge Node.entry n |> add_edge n Node.exit
 
 (* The global procedure: the initializers of the globals, in order, then the
    call to main.

@@ -3,7 +3,7 @@
    analysis framework for C.
 
    The abstract semantics is that of "A New Abstract Semantics for Sparrow"
-   (sparrow-sem-v3), on Sparrow's CIL-based IR:
+   (sparrow-sem-v3, revision 3ec4c24), on the IR of Sparch (IrProgram):
 
    - Smashed locations [Loc]: roots (globals [x], locals [x_f], return
      variables [ret_f], allocation sites [a]) extended by fields and [[*]].
@@ -15,28 +15,33 @@
    - The reachability of the abstract state is the dedicated location
      [Reach], whose value is either bot or the integer 1.  A node that is not
      reached outputs the bottom memory.
-   - The abstract dump: the return locations of a call [c] are the dedicated
-     location [Dump c], set at [c] (the lvalue's location evaluated at the
-     call, and the callees) and read at the return node of [c].
+   - The global dump: D(g, r) for the return-to node [r] of a call [c] is
+     written only by [c], so it is the dedicated location [Dump c], set at [c]
+     to the return locations (the lvalue's location evaluated at the call)
+     and the callees, and read at [r]; flowing from [c] to [r], and joined
+     over the activations that reach [r], it is the global dump at [r].
+   - Calls: the call node binds the formals of its callees, joined over them
+     (weakly when there are several), and the return-to node assigns [ret_g]
+     of every callee [g] to the return locations.  A library function is a
+     function whose body returns any value of its type (IrCfg.Cretany), by
+     type: any integer, null or a pointer to a fresh uninitialized block of
+     the pointee type (one allocation site [Lib] per node and type), or any
+     function of the type.
+   - An allocation may fail: its value is also null.
+   - The call and return edges are those of the pre-analysis's call graph (a
+     sound static call graph, which the document allows), not enabled by
+     the dump: the return-to node takes its reachability from the exits of
+     these callees, and is reached only if the call has callees.
 
-   The program is in the IR of Sparch (IrProgram), which differs from the IR
-   of the document as follows, and the semantics is adapted.
-   - A call has a return node: the return (assigning [ret_g] to the return
-     locations) and the generic model of library calls happen at the return
-     node, which takes its reachability from the callees' exits (Return) and
-     from the library callees of the call (Lib).
-   - An allocation has a size in bytes, not a type and a count: its count is
-     read off the size as the document says, or is the size itself when the
-     type is unknown.  Its value also holds the null pointer (the failure
-     branch of the document's translation).
-   - A string literal is a CIL constant: each one, at each node, is a
-     global array (a root of its own) that the initial memory initializes.
+   Where the IR or the implementation differs from the document:
+   - A string literal is a CIL constant: each one, at each node, is a global
+     array (a root of its own) that the initial memory initializes.
    - The initial memory of the globals: the start node zero-initializes every
      global defined by the program (and gives any integer to the scalar parts
      of the globals it only declares) and initializes the string literals;
      the global procedure's commands then run the initializers.
-   - Variadic user functions bind the formals they have; unions are treated
-     as structures.
+   - Variadic functions bind the formals they have; unions are treated as
+     structures.
 
    The pre-analysis runs the same transfer with weak updates, and with
    widening, to a flow-insensitive fixpoint: its memory is the premem of the
@@ -57,6 +62,7 @@ module Loc = struct
     | LVar of InterCfg.pid * string
     | Ret of InterCfg.pid
     | Site of Node.t
+    | Lib of Node.t * string (* the block of a type a library result points to *)
     | Lit of Node.t * string (* a string literal at a node *)
     | Reach
     | Dump of Node.t
@@ -70,7 +76,7 @@ module Loc = struct
 
   (* the number of slots *)
   let rec slots = function
-    | Root (Site _) -> 1
+    | Root (Site _ | Lib _) -> 1
     | Root _ -> 0
     | Field (l, _, _) -> slots l
     | Elem l -> slots l + 1
@@ -80,6 +86,7 @@ module Loc = struct
     | LVar (p, x) -> p ^ ":" ^ x
     | Ret p -> p ^ ":@ret"
     | Site n -> "@" ^ Node.to_string n
+    | Lib (n, t) -> "@" ^ Node.to_string n ^ "<" ^ t ^ ">"
     | Lit (n, str) -> Printf.sprintf "%S@%s" str (Node.to_string n)
     | Reach -> "@reach"
     | Dump n -> "@dump" ^ Node.to_string n
@@ -321,6 +328,20 @@ let rec sp typ =
   | TVoid _ | TFun _ -> []
   | _ -> [ [] ]
 
+(* Smashed scalar paths with their scalar types *)
+let rec sp_typed typ =
+  match unrollType typ with
+  | TComp (ci, _) ->
+      List.concat_map
+        (fun fi ->
+          List.map
+            (fun (p, t) -> (F (ci.cname, fi.fname) :: p, t))
+            (sp_typed fi.ftype))
+        ci.cfields
+  | TArray (t, _, _) -> List.map (fun (p, t) -> (E :: p, t)) (sp_typed t)
+  | TVoid _ | TFun _ -> []
+  | t -> [ ([], t) ]
+
 let is_scalar typ =
   match unrollType typ with
   | TComp _ | TArray _ | TVoid _ | TFun _ -> false
@@ -328,6 +349,35 @@ let is_scalar typ =
 
 let is_object typ =
   match unrollType typ with TVoid _ | TFun _ -> false | _ -> true
+
+let is_fun t = match unrollType t with TFun _ -> true | _ -> false
+
+(* The functions of the program of a function type *)
+let functions_of_type =
+  let cache = ref (None, Hashtbl.create 1) in
+  fun (program : IrProgram.t) typ ->
+    let table =
+      match !cache with
+      | Some cfgs, table when cfgs == program.cfgs -> table
+      | _ ->
+          let table = Hashtbl.create 256 in
+          List.iter
+            (fun g ->
+              if g <> IrProgram.global_proc then
+                let s =
+                  typeSigWithAttrs (fun _ -> [])
+                    (IrProgram.fundecof program g).svar.vtype
+                in
+                Hashtbl.replace table s
+                  (PowProc.add g
+                     (Option.value (Hashtbl.find_opt table s) ~default:PowProc.empty)))
+            (IrProgram.pidsof program);
+          cache := (Some program.cfgs, table);
+          table
+    in
+    Option.value
+      (Hashtbl.find_opt table (typeSigWithAttrs (fun _ -> []) typ))
+      ~default:PowProc.empty
 
 let rtype program g =
   match (IrProgram.fundecof program g).svar.vtype with
@@ -359,7 +409,7 @@ let literals program =
       let v = visitor n in
       let exp e = ignore (visitCilExpr v e) and lval lv = ignore (visitCilLval v lv) in
       match IrProgram.cmdof program n with
-      | IrCfg.Cmd.Cset (lv, e, _) | IrCfg.Cmd.Calloc (lv, e, _) ->
+      | IrCfg.Cmd.Cset (lv, e, _) | IrCfg.Cmd.Calloc (lv, e, _, _) ->
           lval lv;
           exp e
       | IrCfg.Cmd.Cassume (e, _) | IrCfg.Cmd.Creturn (Some e, _) -> exp e
@@ -404,12 +454,30 @@ module Sem = struct
 
   (* -------- expressions -------- *)
 
-  let load ptr typ mem =
+  let find = Dom.find
+
+  let load ctx ptr typ mem =
     match unrollType typ with
     | TComp (ci, _) -> Val.of_str ci.cname ptr
     | TArray _ -> Val.of_ptr (Ptr.decay ptr)
     | TVoid _ | TFun _ -> Val.bot
-    | _ -> Ptr.fold_keys (fun l v -> Val.join (Dom.find l mem) v) ptr Val.bot
+    | _ -> Ptr.fold_keys (fun l v -> Val.join (find l mem) v) ptr Val.bot
+
+  (* any value of the scalar type [t] returned by a library function at the
+     node: any integer; null or a pointer to index 0 of a fresh block of the
+     pointee type (of int for void), of any size; any function of the type *)
+  let any ctx t =
+    match unrollType t with
+    | TPtr (pt, _) when is_fun pt ->
+        Val.of_fn (functions_of_type ctx.global pt)
+    | TPtr (pt, _) ->
+        let pt = if isVoidType pt then intType else pt in
+        let blk =
+          Loc.Elem (Loc.Root (Loc.Lib (ctx.node, CilHelper.s_type pt)))
+        in
+        { (Val.of_ptr (Ptr.singleton blk [ Itv.pos; Itv.zero ])) with
+          int = Itv.zero }
+    | _ -> Val.of_int Itv.top
 
   let ints f a b = Val.of_int (f a.Val.int b.Val.int)
 
@@ -432,7 +500,7 @@ module Sem = struct
         match host with
         | Var f -> Val.of_fn (PowProc.singleton f.vname)
         | Mem e -> eval ctx e mem)
-    | Lval lv -> load (eval_lv ctx lv mem) (typeOfLval lv) mem
+    | Lval lv -> load ctx (eval_lv ctx lv mem) (typeOfLval lv) mem
     | AddrOf ((Var f, NoOffset) as lv) when is_fun (typeOfLval lv) ->
         Val.of_fn (PowProc.singleton f.vname)
     | AddrOf lv -> Val.of_ptr (eval_lv ctx lv mem)
@@ -451,8 +519,6 @@ module Sem = struct
     | Question (_, a, b, _) -> Val.join (eval ctx a mem) (eval ctx b mem)
     | AddrOfLabel _ -> Val.bot
     | Real _ | Imag _ -> Val.of_int Itv.top
-
-  and is_fun t = match unrollType t with TFun _ -> true | _ -> false
 
   and eval_bop op a b =
     match op with
@@ -503,7 +569,7 @@ module Sem = struct
         match Loc.root l with
         | Loc.GVar _ | Loc.Ret _ | Loc.Reach | Loc.Dump _ -> true
         | Loc.LVar (p, _) -> not (IrProgram.is_rec p ctx.global)
-        | Loc.Site _ | Loc.Lit _ -> false)
+        | Loc.Site _ | Loc.Lib _ | Loc.Lit _ -> false)
     | _ -> false
 
   (* The updates of storing a value of type [typ] to [ptr]: [src path] is
@@ -525,7 +591,7 @@ module Sem = struct
       mem (List.rev ups)
 
   (* the source of a stored value: itself, or the fields of a struct value *)
-  let source typ v mem =
+  let source ctx typ v mem =
     match unrollType typ with
     | TComp (ci, _) ->
         let p = Val.str_of ci.cname v in
@@ -536,7 +602,7 @@ module Sem = struct
           | None ->
               let v =
                 Ptr.fold_keys
-                  (fun l acc -> Val.join (Dom.find (extend l path) mem) acc)
+                  (fun l acc -> Val.join (find (extend l path) mem) acc)
                   p Val.bot
               in
               Hashtbl.add tbl path v;
@@ -544,7 +610,7 @@ module Sem = struct
     | _ -> fun _ -> v
 
   let store ctx ptr typ v mem =
-    let src = source typ v mem in
+    let src = source ctx typ v mem in
     apply (updates ctx ptr typ src) mem
 
   let update ctx l v mem =
@@ -554,28 +620,7 @@ module Sem = struct
   let set_reach ctx mem = update ctx Loc.reach Val.one mem
   let reachable mem = Val.reachable (Dom.find Loc.reach mem)
 
-  (* -------- library calls -------- *)
-
-  (* The generic model of an unknown function at the call [c]: the value
-     stored to the return locations, and the updates of the new block. *)
-  let lib ctx c lv_typ =
-    match unrollType lv_typ with
-    | TPtr (t, _) when is_object t ->
-        let blk = Loc.Elem (Loc.Root (Loc.Site c)) in
-        let p = Ptr.singleton blk [ Itv.pos; Itv.zero ] in
-        let fill = updates ctx p t (fun _ -> Val.of_int Itv.top) in
-        ({ (Val.of_ptr p) with int = Itv.zero }, fill)
-    | _ -> (Val.of_int Itv.top, [])
-
   (* -------- commands -------- *)
-
-  let alloc_count ctx e mem =
-    match e with
-    | SizeOf _ | SizeOfE _ | CastE (_, _, (SizeOf _ | SizeOfE _)) -> Itv.one
-    | BinOp (Mult, (SizeOf _ | SizeOfE _), e', _)
-    | BinOp (Mult, e', (SizeOf _ | SizeOfE _), _) ->
-        (eval ctx e' mem).int
-    | _ -> (eval ctx e mem).int
 
   let assume ctx e mem =
     let v = eval ctx e mem in
@@ -610,55 +655,52 @@ module Sem = struct
               let p = eval_lv ctx lv mem in
               match Ptr.single p with
               | Some (l, []) when is_strong ctx p ->
-                  let w = Dom.find l mem in
+                  let w = find l mem in
                   let z = Itv.prune op w.int (eval ctx e' mem).int in
                   update ctx l { w with int = z } mem
               | _ -> mem)
           | _ -> mem)
       | None -> mem
 
+  (* The call node: the bindings of the formals of every callee, joined
+     over the callees (weakly when there are several), and the dump *)
   let call ctx (lvo, f, args) mem =
-    let fns = (eval ctx f mem).fn in
+    let callees = PowProc.filter (defined ctx.global) (eval ctx f mem).fn in
     let lptr =
       match lvo with Some lv -> eval_lv ctx lv mem | None -> Ptr.bot
     in
     let vs = List.map (fun e -> eval ctx e mem) args in
+    let bind = if PowProc.cardinal callees > 1 then weak ctx else ctx in
     let binds =
       PowProc.fold
         (fun g acc ->
-          if not (defined ctx.global g) then acc
-          else
-            let formals = IrProgram.argsof ctx.global g in
-            let variadic = is_variadic ctx.global g in
-            let nf = List.length formals and na = List.length vs in
-            if nf = na || (variadic && na > nf) then
-              List.concat
-                (List.mapi
-                   (fun i x ->
-                     let v = List.nth vs i in
-                     updates ctx
-                       (Ptr.var (Loc.Root (Loc.LVar (g, x.vname))))
-                       x.vtype (source x.vtype v mem))
-                   formals)
-              @ acc
-            else acc)
-        fns []
+          let formals = IrProgram.argsof ctx.global g in
+          let nf = List.length formals and na = List.length vs in
+          if nf = na || (is_variadic ctx.global g && na > nf) then
+            List.concat
+              (List.mapi
+                 (fun i x ->
+                   let v = List.nth vs i in
+                   updates bind
+                     (Ptr.var (Loc.Root (Loc.LVar (g, x.vname))))
+                     x.vtype (source ctx x.vtype v mem))
+                 formals)
+            @ acc
+          else acc)
+        callees []
     in
     apply binds mem
-    |> update ctx (Loc.dump ctx.node) { (Val.of_ptr lptr) with fn = fns }
+    |> update ctx (Loc.dump ctx.node) { (Val.of_ptr lptr) with fn = callees }
 
-  (* The return node of the call [c]: the return from the user callees
-     (reached if a callee's exit is) and the library callees. *)
+  (* The return-to node of the call [c]: the return value of every callee
+     [g], to the return locations.  It is reached if the call has callees and
+     one of their exits is reached. *)
   let return ctx mem =
     let c = IrProgram.callof ctx.node ctx.global in
-    let d = Dom.find (Loc.dump c) mem in
-    let user = PowProc.filter (defined ctx.global) d.fn in
-    let lib_fns = PowProc.diff d.fn user in
+    let d = find (Loc.dump c) mem in
     (* the reachability that arrives from the exits, not a use of this node *)
     let returned = Val.reachable (Raw.find Loc.reach mem) in
-    let user = if returned then user else PowProc.empty in
-    let has_lib = not (PowProc.is_empty lib_fns) in
-    if PowProc.is_empty user && not has_lib then fail ctx mem
+    if PowProc.is_empty d.fn || not returned then fail ctx mem
     else
       let mem = set_reach ctx mem in
       match IrProgram.cmdof ctx.global c with
@@ -669,17 +711,10 @@ module Sem = struct
               (fun g acc ->
                 let t = rtype ctx.global g in
                 if is_object t then
-                  let v = load (Ptr.var (Loc.ret g)) t mem in
-                  (t, source t v mem) :: acc
+                  let v = load ctx (Ptr.var (Loc.ret g)) t mem in
+                  (t, source ctx t v mem) :: acc
                 else acc)
-              user []
-          in
-          let sources, fill =
-            if has_lib then
-              let t = typeOfLval lv in
-              let v, fill = lib ctx c t in
-              ((t, fun _ -> v) :: sources, fill)
-            else (sources, [])
+              d.fn []
           in
           let ups =
             match sources with
@@ -696,7 +731,7 @@ module Sem = struct
                   (fun (t, src) -> updates (weak ctx) lptr t src)
                   sources
           in
-          apply (fill @ ups) mem
+          apply ups mem
       | _ -> mem
 
   (* -------- the initial memory -------- *)
@@ -754,11 +789,12 @@ module Sem = struct
     match IrProgram.cmdof ctx.global ctx.node with
     | IrCfg.Cmd.Cset (lv, e, _) ->
         store ctx (eval_lv ctx lv mem) (typeOfLval lv) (eval ctx e mem) mem
-    | IrCfg.Cmd.Calloc (lv, e, _) ->
-        let m = Itv.prune Ge (alloc_count ctx e mem) Itv.one in
+    | IrCfg.Cmd.Calloc (lv, count, _, _) ->
+        let m = Itv.prune Ge (eval ctx count mem).int Itv.one in
         let p =
           Ptr.singleton (Loc.Elem (Loc.Root (Loc.Site ctx.node))) [ m; Itv.zero ]
         in
+        (* or null, if it fails *)
         let v = { (Val.of_ptr p) with int = Itv.zero } in
         store ctx (eval_lv ctx lv mem) (typeOfLval lv) v mem
     | IrCfg.Cmd.Cassume (e, _) -> assume ctx e mem
@@ -766,6 +802,13 @@ module Sem = struct
     | IrCfg.Cmd.Creturn (Some e, _) ->
         let t = rtype ctx.global ctx.pid in
         store ctx (Ptr.var (Loc.ret ctx.pid)) t (eval ctx e mem) mem
+    | IrCfg.Cmd.Cretany (t, _) ->
+        (* any value of its type at every scalar part of the return variable,
+           which it overwrites whole: strongly, even under [*] *)
+        List.fold_left
+          (fun mem (p, t) ->
+            update ctx (extend (Loc.ret ctx.pid) p) (any ctx t) mem)
+          mem (sp_typed t)
     | IrCfg.Cmd.Cskip when IrCfg.is_exit (Node.get_cfgnode ctx.node) ->
         set_reach ctx mem
     | _ -> mem

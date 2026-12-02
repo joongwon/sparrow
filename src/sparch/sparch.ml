@@ -74,6 +74,54 @@ let report (program : IrProgram.t) premem inputof outputof =
   in
   Printf.printf "nodes not reached: %d of %d that consult the reachability\n"
     (List.length unreached) (List.length checking);
+  (* the calls that are reached and do not return: their callees' exits are
+     not reached, or they have no callee *)
+  let reached n =
+    Val.reachable (Raw.find Loc.reach (Analysis.Table.find n inputof))
+  in
+  let stuck =
+    List.filter
+      (fun c ->
+        IrProgram.is_callnode c program
+        && reached c
+        && not
+             (Val.reachable
+                (Raw.find Loc.reach
+                   (Analysis.Table.find (IrProgram.returnof c program) outputof))))
+      nodes
+  in
+  (* the conditions reached that read nothing (an uninitialized location,
+     or nothing through a pointer to nothing): both branches are cut *)
+  let empty_conditions =
+    List.filter
+      (fun n ->
+        match IrProgram.cmdof program n with
+        | IrCfg.Cmd.Cassume (e, _) when reached n ->
+            let v =
+              Sem.eval (Sem.ctx AbsSem.Strong program n) e
+                (Analysis.Table.find n inputof)
+            in
+            Val.eq v Val.bot
+        | _ -> false)
+      nodes
+  in
+  Printf.printf "conditions reached that evaluate to bot: %d\n"
+    (List.length empty_conditions);
+  List.iter
+    (fun n ->
+      Printf.printf "  %s %s %s\n" (Node.to_string n)
+        (CilHelper.s_location (IrCfg.Cmd.location_of (IrProgram.cmdof program n)))
+        (IrCfg.Cmd.to_string (IrProgram.cmdof program n)))
+    empty_conditions;
+  Printf.printf "calls reached that do not return: %d\n" (List.length stuck);
+  List.iter
+    (fun c ->
+      let callees = callees_at program (Analysis.Table.find c inputof) c in
+      Printf.printf "  %s %s: %s\n" (Node.to_string c)
+        (CilHelper.s_location
+           (IrCfg.Cmd.location_of (IrProgram.cmdof program c)))
+        (PowProc.to_string callees))
+    stuck;
   (* callees at the calls through pointers *)
   let indirect, fs, fi, narrower =
     List.fold_left
@@ -204,5 +252,11 @@ let () =
              |> String.concat ","));
     exit 0
   end;
-  let st = if !load <> "" then load_state !load else analyze () in
+  let st =
+    if !load <> "" then begin
+      Sparrow_cil.initCIL ();
+      load_state !load
+    end
+    else analyze ()
+  in
   report st.program st.premem st.inputof st.outputof

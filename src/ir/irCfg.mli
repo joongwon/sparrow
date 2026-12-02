@@ -1,5 +1,6 @@
 (** The IR of Sparch: a procedure's control-flow graph and its translation from
-    CIL (Sparrow's IntraCfg without Sparrow's own code generation) *)
+    CIL (Sparrow's IntraCfg without Sparrow's own code generation, with
+    library functions' synthetic bodies) *)
 
 module Node = IntraCfg.Node
 module NodeSet = IntraCfg.NodeSet
@@ -15,8 +16,9 @@ module Cmd : sig
     | CLoop of Sparrow_cil.location
     (* final graph has the following cmds only *)
     | Cset of Sparrow_cil.lval * Sparrow_cil.exp * Sparrow_cil.location
-    | Calloc of Sparrow_cil.lval * Sparrow_cil.exp * Sparrow_cil.location
-        (** the lvalue and the size in bytes *)
+    | Calloc of
+        Sparrow_cil.lval * Sparrow_cil.exp * Sparrow_cil.typ * Sparrow_cil.location
+        (** the lvalue, the count of objects and their type *)
     | Cassume of Sparrow_cil.exp * Sparrow_cil.location
     | Ccall of
         Sparrow_cil.lval option
@@ -24,6 +26,8 @@ module Cmd : sig
         * Sparrow_cil.exp list
         * Sparrow_cil.location
     | Creturn of Sparrow_cil.exp option * Sparrow_cil.location
+    | Cretany of Sparrow_cil.typ * Sparrow_cil.location
+        (** return any value of the type *)
     | Casm of
         Sparrow_cil.attributes
         * string list
@@ -44,6 +48,10 @@ and cmd = Cmd.t
 
 val init : Sparrow_cil.fundec -> Sparrow_cil.location -> t
 (** the graph of a function *)
+
+val library : Sparrow_cil.varinfo -> t
+(** the synthetic body of a library function: it returns any value of its
+    result type *)
 
 val generate_global_proc : Sparrow_cil.global list -> Sparrow_cil.fundec -> t
 (** the global procedure: the initializers of the globals, then the call to main

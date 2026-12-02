@@ -1,4 +1,5 @@
-(* The IR of Sparch: a program, the graphs of its procedures (IrCfg) and of
+(* The IR of Sparch: a program, the graphs of its procedures (IrCfg), among
+   them the synthetic bodies of the library functions it uses, and of
    the global procedure, which initializes the globals and calls main, with
    the call edges and the call graph that an analysis adds.
 
@@ -127,7 +128,32 @@ let remove_unreachable_functions g =
     my_prerr_endline (PowProc.to_string unreachable);
   g
 
-(** The program of a CIL file *)
+(* The functions that the program uses but does not define *)
+let library_functions (file : Sparrow_cil.file) =
+  let defined = Hashtbl.create 1024 in
+  List.iter
+    (function
+      | Sparrow_cil.GFun (f, _) -> Hashtbl.replace defined f.svar.vname ()
+      | _ -> ())
+    file.globals;
+  let used = Hashtbl.create 256 in
+  Sparrow_cil.visitCilFileSameGlobals
+    (object
+       inherit Sparrow_cil.nopCilVisitor
+
+       method! vvrbl v =
+         if
+           Sparrow_cil.isFunctionType v.vtype
+           && (not (Hashtbl.mem defined v.vname))
+           && not (Hashtbl.mem used v.vname)
+         then Hashtbl.add used v.vname v;
+         Sparrow_cil.SkipChildren
+    end)
+    file;
+  Hashtbl.fold (fun _ v acc -> v :: acc) used []
+
+(** The program of a CIL file: its functions, a synthetic body for each
+    library function it uses, and the global procedure *)
 let init (file : Sparrow_cil.file) =
   let cfgs =
     List.fold_left
@@ -137,6 +163,10 @@ let init (file : Sparrow_cil.file) =
             BatMap.add f.svar.vname (IrCfg.init f loc) m
         | _ -> m)
       BatMap.empty file.globals
+    |> fun m ->
+    List.fold_left
+      (fun m (v : Sparrow_cil.varinfo) -> BatMap.add v.vname (IrCfg.library v) m)
+      m (library_functions file)
     |> BatMap.add global_proc
          (IrCfg.generate_global_proc file.globals
             (Sparrow_cil.emptyFunction global_proc))
