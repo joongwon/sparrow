@@ -296,6 +296,69 @@ module Spec = Spec.Make (Dom)
  * Types                  *
  * ********************** *)
 
+(* The common initial sequence rule: the fields of a struct that begin like
+   one of the given structs (-cis) are the given struct's fields.  A field of
+   a struct S is identified with the field at the same position of such a
+   struct R when it and the fields before it have the types of R's
+   (attributes aside); the identified fields of S are a (possibly partial)
+   prefix of R's.  A field location is named by the struct and the field it
+   is identified with ([canon]), through a table made once: by default, or
+   for a struct no field of which is identified, the struct and the field
+   themselves.  (sparrow-sem-v3 c90eaa9: a field may be shared by several
+   structs.) *)
+module Cis = struct
+  (* struct key -> its field name -> the struct and field name it is *)
+  let table : (int, (string, string * string) Hashtbl.t) Hashtbl.t =
+    Hashtbl.create 64
+
+  let active = ref false
+
+  let init (file : file) names =
+    Hashtbl.reset table;
+    active := false;
+    let comps =
+      List.filter_map
+        (function GCompTag (ci, _) when ci.cstruct -> Some ci | _ -> None)
+        file.globals
+    in
+    let tsig t = typeSigWithAttrs (fun _ -> []) t in
+    List.iter
+      (fun name ->
+        match List.find_opt (fun ci -> ci.cname = name) comps with
+        | None -> prerr_endline ("-cis: no struct " ^ name)
+        | Some r ->
+            List.iter
+              (fun (s : compinfo) ->
+                let rec prefix sf rf =
+                  match (sf, rf) with
+                  | (f : fieldinfo) :: sf, (g : fieldinfo) :: rf
+                    when tsig f.ftype = tsig g.ftype && f.fbitfield = g.fbitfield
+                    ->
+                      (f.fname, (r.cname, g.fname)) :: prefix sf rf
+                  | _ -> []
+                in
+                if s.ckey <> r.ckey && not (Hashtbl.mem table s.ckey) then
+                  match prefix s.cfields r.cfields with
+                  | [] -> ()
+                  | fields ->
+                      let t = Hashtbl.create 4 in
+                      List.iter (fun (f, c) -> Hashtbl.replace t f c) fields;
+                      Hashtbl.replace table s.ckey t;
+                      active := true)
+              comps)
+      names;
+    Hashtbl.length table
+
+  (* the struct and field name of the location of field [f] of [ci] *)
+  let canon (ci : compinfo) f =
+    if not !active then (ci.cname, f)
+    else
+      match Hashtbl.find_opt table ci.ckey with
+      | None -> (ci.cname, f)
+      | Some t -> (
+          match Hashtbl.find_opt t f with Some c -> c | None -> (ci.cname, f))
+end
+
 (* Smashed scalar paths *)
 type step = F of string * string | E
 
@@ -315,7 +378,8 @@ let rec sp typ =
           let paths =
             List.concat_map
               (fun fi ->
-                List.map (fun p -> F (ci.cname, fi.fname) :: p) (sp fi.ftype))
+                let c, f = Cis.canon ci fi.fname in
+                List.map (fun p -> F (c, f) :: p) (sp fi.ftype))
               ci.cfields
           in
           Hashtbl.add sp_memo ci.ckey paths;
@@ -497,7 +561,8 @@ module Sem = struct
     match off with
     | NoOffset -> p
     | Field (fi, off) ->
-        eval_offset ctx (Ptr.field fi.fcomp.cname fi.fname p) off mem
+        let c, f = Cis.canon fi.fcomp fi.fname in
+        eval_offset ctx (Ptr.field c f p) off mem
     | Index (e, off) ->
         eval_offset ctx (Ptr.index (eval ctx e mem).int p) off mem
 

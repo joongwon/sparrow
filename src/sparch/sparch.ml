@@ -10,10 +10,16 @@ let dump_proc = ref ""
 let save = ref ""
 let load = ref ""
 let print_ir = ref false
+let cis = ref []
 
 let opts =
   [
     ("-dump", Arg.Set dump, " Print the input memory of every node");
+    ( "-cis",
+      Arg.String
+        (fun s -> cis := !cis @ String.split_on_char ',' s),
+      "S1,S2,... The common initial sequence rule for these structs: a \
+       struct's fields that begin like one of them are its fields" );
     ( "-print_ir",
       Arg.Set print_ir,
       " Print the program in the IR (IrProgram) and exit" );
@@ -218,10 +224,20 @@ let load_state path : state =
   close_in ic;
   st
 
+(* the table of the common initial sequence rule (SparchAnalysis.Cis) *)
+let init_cis (program : IrProgram.t) =
+  Hashtbl.reset sp_memo;
+  if !cis <> [] then
+    Vocab.my_prerr_endline
+      ("common initial sequence: "
+      ^ string_of_int (Cis.init program.file !cis)
+      ^ " structs")
+
 let analyze () =
   Sparrow_cil.initCIL ();
   let file = Frontend.parse () |> Frontend.makeCFGinfo in
   let program = IrProgram.init file in
+  init_cis program;
   let program, premem =
     StepManager.stepf true "Sparch pre-analysis" pre_analysis program
   in
@@ -255,7 +271,9 @@ let () =
   let st =
     if !load <> "" then begin
       Sparrow_cil.initCIL ();
-      load_state !load
+      let st = load_state !load in
+      init_cis st.program;
+      st
     end
     else analyze ()
   in
