@@ -19,22 +19,22 @@
      location [Dump c], set at [c] (the lvalue's location evaluated at the
      call, and the callees) and read at the return node of [c].
 
-   Sparrow's IR differs from the IR of the document, and the semantics is
-   adapted as follows.
+   The program is in the IR of Sparch (IrProgram), which differs from the IR
+   of the document as follows, and the semantics is adapted.
    - A call has a return node: the return (assigning [ret_g] to the return
      locations) and the generic model of library calls happen at the return
      node, which takes its reachability from the callees' exits (Return) and
      from the library callees of the call (Lib).
-   - Arrays are inline: the frontend's allocations of declared arrays and
-     structures (static Calloc) and its assignments to array lvalues are no-ops.
-   - malloc becomes an allocation whose value also holds the null pointer (the
-     failure branch of the document's translation).  Its count is read off
-     the size as the document says, or is the size itself when the type is
-     unknown.
+   - An allocation has a size in bytes, not a type and a count: its count is
+     read off the size as the document says, or is the size itself when the
+     type is unknown.  Its value also holds the null pointer (the failure
+     branch of the document's translation).
+   - A string literal is a CIL constant: each one, at each node, is a
+     global array (a root of its own) that the initial memory initializes.
    - The initial memory of the globals: the start node zero-initializes every
      global defined by the program (and gives any integer to the scalar parts
-     of the globals it only declares); the global procedure's commands then
-     run the initializers.
+     of the globals it only declares) and initializes the string literals;
+     the global procedure's commands then run the initializers.
    - Variadic user functions bind the formals they have; unions are treated
      as structures.
 
@@ -57,6 +57,7 @@ module Loc = struct
     | LVar of InterCfg.pid * string
     | Ret of InterCfg.pid
     | Site of Node.t
+    | Lit of Node.t * string (* a string literal at a node *)
     | Reach
     | Dump of Node.t
 
@@ -79,6 +80,7 @@ module Loc = struct
     | LVar (p, x) -> p ^ ":" ^ x
     | Ret p -> p ^ ":@ret"
     | Site n -> "@" ^ Node.to_string n
+    | Lit (n, str) -> Printf.sprintf "%S@%s" str (Node.to_string n)
     | Reach -> "@reach"
     | Dump n -> "@dump" ^ Node.to_string n
 
@@ -327,10 +329,47 @@ let is_scalar typ =
 let is_object typ =
   match unrollType typ with TVoid _ | TFun _ -> false | _ -> true
 
-let rtype global g =
-  match (IntraCfg.get_fd (InterCfg.cfgof global.Global.icfg g)).svar.vtype with
+let rtype program g =
+  match (IrProgram.fundecof program g).svar.vtype with
   | TFun (t, _, _, _) -> t
   | _ -> voidType
+
+let is_variadic program g =
+  match unrollType (IrProgram.fundecof program g).svar.vtype with
+  | TFun (_, _, va, _) -> va
+  | _ -> false
+
+(* The string literals of the commands, with their nodes *)
+let literals program =
+  let found = ref [] in
+  let visitor node =
+    object
+      inherit nopCilVisitor
+
+      method! vexpr e =
+        match e with
+        | Const (CStr (str, _)) ->
+            found := (node, str) :: !found;
+            SkipChildren
+        | _ -> DoChildren
+    end
+  in
+  List.iter
+    (fun n ->
+      let v = visitor n in
+      let exp e = ignore (visitCilExpr v e) and lval lv = ignore (visitCilLval v lv) in
+      match IrProgram.cmdof program n with
+      | IrCfg.Cmd.Cset (lv, e, _) | IrCfg.Cmd.Calloc (lv, e, _) ->
+          lval lv;
+          exp e
+      | IrCfg.Cmd.Cassume (e, _) | IrCfg.Cmd.Creturn (Some e, _) -> exp e
+      | IrCfg.Cmd.Ccall (lvo, f, args, _) ->
+          Option.iter lval lvo;
+          exp f;
+          List.iter exp args
+      | _ -> ())
+    (IrProgram.nodesof program);
+  List.sort_uniq compare !found
 
 let int_of_exp e =
   match getInteger (constFold true e) with
@@ -342,14 +381,14 @@ let int_of_exp e =
  * ********************** *)
 
 module Sem = struct
-  type program = Global.t
+  type program = IrProgram.t
 
   module Dom = Dom
   module Spec = Spec
 
   type ctx = {
     mode : AbsSem.update_mode;
-    global : Global.t;
+    global : IrProgram.t;
     pid : InterCfg.pid;
     node : Node.t;
   }
@@ -361,7 +400,7 @@ module Sem = struct
     if vi.vglob then Loc.Root (Loc.GVar vi.vname)
     else Loc.Root (Loc.LVar (ctx.pid, vi.vname))
 
-  let defined global g = not (Global.is_undef g global)
+  let defined global g = not (IrProgram.is_undef g global)
 
   (* -------- expressions -------- *)
 
@@ -384,6 +423,9 @@ module Sem = struct
         Val.of_int (try Itv.of_int (Cilint.to_int n) with _ -> Itv.top)
     | Const (CChr c) -> Val.of_int (Itv.of_int (Char.code c))
     | Const (CEnum (e, _, _)) -> eval ctx e mem
+    | Const (CStr (str, _)) ->
+        (* the literal's array decays to a pointer to its first element *)
+        Val.of_ptr (Ptr.decay (Ptr.var (Loc.Root (Loc.Lit (ctx.node, str)))))
     | Const _ -> Val.of_int Itv.top
     | Lval ((host, NoOffset) as lv) when is_fun (typeOfLval lv) -> (
         (* a function designator *)
@@ -460,8 +502,8 @@ module Sem = struct
     | Some (l, []) -> (
         match Loc.root l with
         | Loc.GVar _ | Loc.Ret _ | Loc.Reach | Loc.Dump _ -> true
-        | Loc.LVar (p, _) -> not (Global.is_rec p ctx.global)
-        | Loc.Site _ -> false)
+        | Loc.LVar (p, _) -> not (IrProgram.is_rec p ctx.global)
+        | Loc.Site _ | Loc.Lit _ -> false)
     | _ -> false
 
   (* The updates of storing a value of type [typ] to [ptr]: [src path] is
@@ -575,14 +617,7 @@ module Sem = struct
           | _ -> mem)
       | None -> mem
 
-  let has_return ctx node =
-    try
-      ignore (InterCfg.returnof node ctx.global.Global.icfg);
-      true
-    with _ -> false
-
   let call ctx (lvo, f, args) mem =
-    let icfg = ctx.global.Global.icfg in
     let fns = (eval ctx f mem).fn in
     let lptr =
       match lvo with Some lv -> eval_lv ctx lv mem | None -> Ptr.bot
@@ -593,14 +628,8 @@ module Sem = struct
         (fun g acc ->
           if not (defined ctx.global g) then acc
           else
-            let formals = InterCfg.argsof icfg g in
-            let variadic =
-              match
-                unrollType (IntraCfg.get_fd (InterCfg.cfgof icfg g)).svar.vtype
-              with
-              | TFun (_, _, va, _) -> va
-              | _ -> false
-            in
+            let formals = IrProgram.argsof ctx.global g in
+            let variadic = is_variadic ctx.global g in
             let nf = List.length formals and na = List.length vs in
             if nf = na || (variadic && na > nf) then
               List.concat
@@ -615,23 +644,13 @@ module Sem = struct
             else acc)
         fns []
     in
-    let mem = apply binds mem in
-    if has_return ctx ctx.node then
-      update ctx (Loc.dump ctx.node) { (Val.of_ptr lptr) with fn = fns } mem
-    else
-      (* no return node (a synthetic call): the library callees here *)
-      match lvo with
-      | Some lv when PowProc.exists (fun g -> not (defined ctx.global g)) fns ->
-          let typ = typeOfLval lv in
-          let v, fill = lib ctx ctx.node typ in
-          apply (fill @ updates ctx lptr typ (fun _ -> v)) mem
-      | _ -> mem
+    apply binds mem
+    |> update ctx (Loc.dump ctx.node) { (Val.of_ptr lptr) with fn = fns }
 
   (* The return node of the call [c]: the return from the user callees
      (reached if a callee's exit is) and the library callees. *)
   let return ctx mem =
-    let icfg = ctx.global.Global.icfg in
-    let c = InterCfg.callof ctx.node icfg in
+    let c = IrProgram.callof ctx.node ctx.global in
     let d = Dom.find (Loc.dump c) mem in
     let user = PowProc.filter (defined ctx.global) d.fn in
     let lib_fns = PowProc.diff d.fn user in
@@ -642,8 +661,8 @@ module Sem = struct
     if PowProc.is_empty user && not has_lib then fail ctx mem
     else
       let mem = set_reach ctx mem in
-      match InterCfg.cmdof icfg c with
-      | IntraCfg.Cmd.Ccall (Some lv, _, _, _) ->
+      match IrProgram.cmdof ctx.global c with
+      | IrCfg.Cmd.Ccall (Some lv, _, _, _) ->
           let lptr = d.ptr in
           let sources =
             PowProc.fold
@@ -687,7 +706,7 @@ module Sem = struct
     List.iter
       (function
         | GVar (vi, _, _) -> Hashtbl.replace defined_vars vi.vname () | _ -> ())
-      ctx.global.Global.file.globals;
+      ctx.global.IrProgram.file.globals;
     let seen = Hashtbl.create 257 in
     let ups =
       List.fold_left
@@ -702,66 +721,60 @@ module Sem = struct
               in
               updates ctx (Ptr.var (var ctx vi)) vi.vtype (fun _ -> v) @ acc
           | _ -> acc)
-        [] ctx.global.Global.file.globals
+        [] ctx.global.IrProgram.file.globals
     in
-    apply ups mem |> set_reach ctx
+    (* the string literals: their characters and the terminating 0 *)
+    let mem =
+      List.fold_left
+        (fun mem (n, str) ->
+          let chars =
+            String.fold_left
+              (fun i c -> Itv.join i (Itv.of_int (Char.code c)))
+              Itv.zero str
+          in
+          Dom.weak_add
+            (Loc.Elem (Loc.Root (Loc.Lit (n, str))))
+            (Val.of_int chars) mem)
+        (apply ups mem) (literals ctx.global)
+    in
+    set_reach ctx mem
 
   (* -------- nodes -------- *)
 
   (* whether the transfer of a node consults the reachability: the nodes
      that define nothing but what flows through them do not *)
-  let checks_reach global node =
-    let icfg = global.Global.icfg in
+  let checks_reach program node =
     let cfgnode = Node.get_cfgnode node in
-    match InterCfg.cmdof icfg node with
-    | IntraCfg.Cmd.Cskip ->
-        IntraCfg.is_entry cfgnode || IntraCfg.is_exit cfgnode
-    | IntraCfg.Cmd.Creturn (None, _) | IntraCfg.Cmd.Casm _ -> false
-    | IntraCfg.Cmd.Calloc (_, _, true, _)
-    | IntraCfg.Cmd.Calloc (_, IntraCfg.Cmd.Struct _, _, _)
-    | IntraCfg.Cmd.Cfalloc _ ->
-        false
+    match IrProgram.cmdof program node with
+    | IrCfg.Cmd.Cskip -> IrCfg.is_entry cfgnode || IrCfg.is_exit cfgnode
+    | IrCfg.Cmd.Creturn (None, _) | IrCfg.Cmd.Casm _ -> false
     | _ -> true
 
   let transfer ctx mem =
-    let icfg = ctx.global.Global.icfg in
-    match InterCfg.cmdof icfg ctx.node with
-    | IntraCfg.Cmd.Cset (lv, e, _) -> (
-        match unrollType (typeOfLval lv) with
-        | TArray _ -> mem (* the frontend's array allocation *)
-        | t -> store ctx (eval_lv ctx lv mem) t (eval ctx e mem) mem)
-    | IntraCfg.Cmd.Calloc (lv, IntraCfg.Cmd.Array e, false, _) ->
+    match IrProgram.cmdof ctx.global ctx.node with
+    | IrCfg.Cmd.Cset (lv, e, _) ->
+        store ctx (eval_lv ctx lv mem) (typeOfLval lv) (eval ctx e mem) mem
+    | IrCfg.Cmd.Calloc (lv, e, _) ->
         let m = Itv.prune Ge (alloc_count ctx e mem) Itv.one in
         let p =
           Ptr.singleton (Loc.Elem (Loc.Root (Loc.Site ctx.node))) [ m; Itv.zero ]
         in
         let v = { (Val.of_ptr p) with int = Itv.zero } in
         store ctx (eval_lv ctx lv mem) (typeOfLval lv) v mem
-    | IntraCfg.Cmd.Csalloc (lv, s, _) ->
-        let blk = Loc.Elem (Loc.Root (Loc.Site ctx.node)) in
-        let n = String.length s in
-        let chars =
-          String.fold_left
-            (fun i c -> Itv.join i (Itv.of_int (Char.code c)))
-            Itv.zero s
-        in
-        let p = Ptr.singleton blk [ Itv.of_int (n + 1); Itv.zero ] in
-        Dom.weak_add blk (Val.of_int chars) mem
-        |> store ctx (eval_lv ctx lv mem) (typeOfLval lv) (Val.of_ptr p)
-    | IntraCfg.Cmd.Cassume (e, _) -> assume ctx e mem
-    | IntraCfg.Cmd.Ccall (lvo, f, args, _) -> call ctx (lvo, f, args) mem
-    | IntraCfg.Cmd.Creturn (Some e, _) ->
+    | IrCfg.Cmd.Cassume (e, _) -> assume ctx e mem
+    | IrCfg.Cmd.Ccall (lvo, f, args, _) -> call ctx (lvo, f, args) mem
+    | IrCfg.Cmd.Creturn (Some e, _) ->
         let t = rtype ctx.global ctx.pid in
         store ctx (Ptr.var (Loc.ret ctx.pid)) t (eval ctx e mem) mem
-    | IntraCfg.Cmd.Cskip when IntraCfg.is_exit (Node.get_cfgnode ctx.node) ->
+    | IrCfg.Cmd.Cskip when IrCfg.is_exit (Node.get_cfgnode ctx.node) ->
         set_reach ctx mem
     | _ -> mem
 
   let run mode _spec node (mem, global) =
     let ctx = ctx mode global node in
     let mem =
-      if Node.equal node InterCfg.start_node then start ctx mem
-      else if InterCfg.is_returnnode node global.Global.icfg then return ctx mem
+      if Node.equal node IrProgram.start_node then start ctx mem
+      else if IrProgram.is_returnnode node global then return ctx mem
       else if not (checks_reach global node) then mem
       else if not (reachable mem) then fail ctx mem
       else transfer ctx mem
@@ -771,7 +784,7 @@ module Sem = struct
   let initial _ = Dom.bot
 end
 
-module Analysis = SparseAnalysis.Make (SparrowSkeleton) (Sem)
+module Analysis = SparseAnalysis.Make (IrSkeleton) (Sem)
 
 let () =
   Analysis.variable_of :=
@@ -794,44 +807,52 @@ let rec fixpoint nodes k (mem, global) =
   if Raw.le mem' mem then (k, mem)
   else fixpoint nodes (k + 1) (Raw.widen mem mem', global)
 
-let callees_at global mem node =
-  match InterCfg.cmdof global.Global.icfg node with
-  | IntraCfg.Cmd.Ccall (_, f, _, _) ->
-      let ctx = Sem.ctx AbsSem.Weak global node in
-      PowProc.filter (Sem.defined global) (Sem.eval ctx f mem).fn
+let callees_at program mem node =
+  match IrProgram.cmdof program node with
+  | IrCfg.Cmd.Ccall (_, f, _, _) ->
+      let ctx = Sem.ctx AbsSem.Weak program node in
+      PowProc.filter (Sem.defined program) (Sem.eval ctx f mem).fn
   | _ -> PowProc.empty
 
-let pre_analysis (global : Global.t) =
-  let nodes = InterCfg.nodesof global.icfg in
-  let k, mem = fixpoint nodes 1 (Dom.bot, global) in
+let pre_analysis (program : IrProgram.t) =
+  let nodes = IrProgram.nodesof program in
+  let k, mem = fixpoint nodes 1 (Dom.bot, program) in
   Vocab.my_prerr_endline
     ("pre-analysis: " ^ string_of_int k ^ " rounds, "
     ^ string_of_int (Dom.cardinal mem)
     ^ " bound locations");
-  let icfg, callgraph =
+  let program =
     List.fold_left
-      (fun (icfg, cg) node ->
-        if InterCfg.is_callnode node icfg then
+      (fun program node ->
+        if IrProgram.is_callnode node program then
           PowProc.fold
-            (fun callee (icfg, cg) ->
-              ( InterCfg.add_call_edge node callee icfg,
-                CallGraph.add_edge (Node.get_pid node) callee cg ))
-            (callees_at global mem node) (icfg, cg)
-        else (icfg, cg))
-      (global.icfg, global.callgraph)
-      nodes
+            (fun callee program ->
+              let program = IrProgram.add_call_edge node callee program in
+              {
+                program with
+                callgraph =
+                  CallGraph.add_edge (Node.get_pid node) callee
+                    program.callgraph;
+              })
+            (callees_at program mem node)
+            program
+        else program)
+      program nodes
   in
-  let global =
-    { global with icfg; callgraph = CallGraph.compute_trans_calls callgraph }
-    |> Global.remove_unreachable_functions
+  let program =
+    {
+      program with
+      callgraph = CallGraph.compute_trans_calls program.callgraph;
+    }
+    |> IrProgram.remove_unreachable_functions
   in
-  (global, mem)
+  (program, mem)
 
 (* ************* *
  * Main analysis *
  * ************* *)
 
-let do_analysis (global, premem) =
+let do_analysis (program, premem) =
   let locset = Dom.keys premem in
   let spec = { Spec.empty with Spec.locset; locset_fs = locset; premem } in
-  Analysis.perform spec global
+  Analysis.perform spec program
