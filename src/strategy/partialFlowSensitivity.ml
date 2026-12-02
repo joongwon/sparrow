@@ -17,7 +17,7 @@ open ItvSem
 open IntraCfg
 open IntraCfg.Cmd
 module AccessSem = AccessSem.Make (ItvSem)
-module AccessAnalysis = AccessAnalysis.Make (AccessSem)
+module AccessAnalysis = AccessAnalysis.Make (SparrowSkeleton) (AccessSem)
 module Access = ItvSem.Dom.Access
 
 let accessof_eval pid e mem =

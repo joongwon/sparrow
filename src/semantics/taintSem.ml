@@ -9,6 +9,9 @@ open ArrayBlk
 open BatTuple
 open TaintDom
 open ApiSem
+
+type program = Global.t
+
 module Dom = TaintDom.Mem
 module Spec = Spec.Make (Dom)
 

@@ -17,6 +17,9 @@
 open Sparrow_cil
 open BasicDom
 open ItvDom
+
+type program = Global.t
+
 module Dom = ItvDom.Mem
 module Spec = Spec.Make (Dom)
 

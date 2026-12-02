@@ -18,6 +18,9 @@ open InterCfg
 open OctDom
 open OctImpactDom
 open BatTuple
+
+type program = Global.t
+
 module Dom = OctImpactDom.Mem
 module Spec = Spec.Make (Dom)
 

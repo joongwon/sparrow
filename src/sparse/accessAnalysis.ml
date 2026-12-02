@@ -14,7 +14,7 @@ open BasicDom
 open AbsSem
 open Access
 
-module type GENERIC = sig
+module type S = sig
   type program
 
   module Dom : InstrumentedMem.S
@@ -30,11 +30,7 @@ module type GENERIC = sig
     Access.t
 end
 
-module type S = GENERIC with type program := Global.t
-
-module MakeGeneric
-    (P : Skeleton.S)
-    (Sem : AccessSem.GENERIC with type program = P.t) =
+module Make (P : Skeleton.S) (Sem : AccessSem.S with type program = P.t) =
 struct
   type program = P.t
 
@@ -154,12 +150,3 @@ struct
     |> init_access_proc_reach_wo_local pids global
     |> init_defs_of |> init_uses_of
 end
-
-module Make (Sem : AccessSem.S) =
-  MakeGeneric
-    (SparrowSkeleton)
-    (struct
-      type program = Global.t
-
-      include Sem
-    end)

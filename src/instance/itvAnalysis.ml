@@ -19,7 +19,7 @@ open ItvDom
 open ArrayBlk
 open AlarmExp
 open Report
-module Analysis = SparseAnalysis.Make (ItvSem)
+module Analysis = SparseAnalysis.Make (SparrowSkeleton) (ItvSem)
 
 let () = Analysis.variable_of := FrameLocal.variable
 

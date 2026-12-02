@@ -342,6 +342,8 @@ let int_of_exp e =
  * ********************** *)
 
 module Sem = struct
+  type program = Global.t
+
   module Dom = Dom
   module Spec = Spec
 
@@ -769,7 +771,7 @@ module Sem = struct
   let initial _ = Dom.bot
 end
 
-module Analysis = SparseAnalysis.Make (Sem)
+module Analysis = SparseAnalysis.Make (SparrowSkeleton) (Sem)
 
 let () =
   Analysis.variable_of :=

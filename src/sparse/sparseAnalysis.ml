@@ -19,7 +19,7 @@ let l_clock = ref 0.0
 
 (* cost metrics captured per phase *)
 
-module type GENERIC = sig
+module type S = sig
   type program
 
   module Dom : InstrumentedMem.S
@@ -47,16 +47,14 @@ module type GENERIC = sig
   val perform : Spec.t -> program -> program * Table.t * Table.t
 end
 
-module type S = GENERIC with type program := Global.t
-
-module MakeGenericWithAccess
+module MakeWithAccess
     (P : Skeleton.S)
-    (Sem : AccessSem.GENERIC with type program = P.t) =
+    (Sem : AccessSem.S with type program = P.t) =
 struct
   type program = P.t
 
   module Dom = Sem.Dom
-  module AccessAnalysis = AccessAnalysis.MakeGeneric (P) (Sem)
+  module AccessAnalysis = AccessAnalysis.Make (P) (Sem)
   module Access = AccessAnalysis.Access
   module DUGraph = Dug.Make (Dom)
   module SsaDug = SsaDug.Make (P) (DUGraph) (Access)
@@ -308,18 +306,5 @@ struct
     |> fun (_, (global, inputof, outputof)) -> (global, inputof, outputof)
 end
 
-module MakeGeneric
-    (P : Skeleton.S)
-    (Sem : AbsSem.GENERIC with type program = P.t) =
-  MakeGenericWithAccess (P) (AccessSem.MakeGeneric (Sem))
-
-module MakeWithAccess (Sem : AccessSem.S) =
-  MakeGenericWithAccess
-    (SparrowSkeleton)
-    (struct
-      type program = Global.t
-
-      include Sem
-    end)
-
-module Make (Sem : AbsSem.S) = MakeWithAccess (AccessSem.Make (Sem))
+module Make (P : Skeleton.S) (Sem : AbsSem.S with type program = P.t) =
+  MakeWithAccess (P) (AccessSem.Make (Sem))

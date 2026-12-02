@@ -12,9 +12,9 @@
 
 type update_mode = Weak | Strong
 
-(** The semantics of a program of any skeleton (Skeleton.S), the type [program]
+(** The semantics of the programs of a skeleton (Skeleton.S), the type [program]
 *)
-module type GENERIC = sig
+module type S = sig
   type program
 
   module Dom : InstrumentedMem.S
@@ -34,6 +34,3 @@ module type GENERIC = sig
 
   val initial : Dom.PowA.t -> Dom.t
 end
-
-module type S = GENERIC with type program := Global.t
-(** The semantics of Sparrow's programs (Global.t) *)

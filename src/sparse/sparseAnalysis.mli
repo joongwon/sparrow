@@ -10,8 +10,8 @@
 (***********************************************************************)
 (** Sparse analysis framework *)
 
-(** The sparse analysis of a program of any skeleton *)
-module type GENERIC = sig
+(** The sparse analysis of the programs of a skeleton *)
+module type S = sig
   type program
 
   module Dom : InstrumentedMem.S
@@ -45,39 +45,20 @@ module type GENERIC = sig
   val perform : Spec.t -> program -> program * Table.t * Table.t
 end
 
-module type S = GENERIC with type program := Global.t
-(** The sparse analysis of Sparrow's programs *)
-
-module MakeGenericWithAccess
+module MakeWithAccess
     (P : Skeleton.S)
-    (Sem : AccessSem.GENERIC with type program = P.t) :
-  GENERIC
+    (Sem : AccessSem.S with type program = P.t) :
+  S
     with type program = P.t
      and type Dom.t = Sem.Dom.t
      and type Dom.A.t = Sem.Dom.A.t
      and type Dom.PowA.t = Sem.Dom.PowA.t
      and type Spec.t = Sem.Spec.t
 
-module MakeGeneric
-    (P : Skeleton.S)
-    (Sem : AbsSem.GENERIC with type program = P.t) :
-  GENERIC
+module Make (P : Skeleton.S) (Sem : AbsSem.S with type program = P.t) :
+  S
     with type program = P.t
      and type Dom.t = Sem.Dom.t
-     and type Dom.A.t = Sem.Dom.A.t
-     and type Dom.PowA.t = Sem.Dom.PowA.t
-     and type Spec.t = Sem.Spec.t
-
-module Make (Sem : AbsSem.S) :
-  S
-    with type Dom.t = Sem.Dom.t
-     and type Dom.A.t = Sem.Dom.A.t
-     and type Dom.PowA.t = Sem.Dom.PowA.t
-     and type Spec.t = Sem.Spec.t
-
-module MakeWithAccess (Sem : AccessSem.S) :
-  S
-    with type Dom.t = Sem.Dom.t
      and type Dom.A.t = Sem.Dom.A.t
      and type Dom.PowA.t = Sem.Dom.PowA.t
      and type Spec.t = Sem.Spec.t

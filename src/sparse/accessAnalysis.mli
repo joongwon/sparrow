@@ -10,8 +10,8 @@
 (***********************************************************************)
 (** Pre-analysis to compute accessibility *)
 
-(** The access analysis of a program of any skeleton *)
-module type GENERIC = sig
+(** The access analysis of the programs of a skeleton *)
+module type S = sig
   type program
 
   module Dom : InstrumentedMem.S
@@ -27,22 +27,10 @@ module type GENERIC = sig
     Access.t
 end
 
-module type S = GENERIC with type program := Global.t
-(** The access analysis of Sparrow's programs *)
-
-module MakeGeneric
-    (P : Skeleton.S)
-    (AccessSem : AccessSem.GENERIC with type program = P.t) :
-  GENERIC
+module Make (P : Skeleton.S) (AccessSem : AccessSem.S with type program = P.t) :
+  S
     with type program = P.t
      and type Dom.t = AccessSem.Dom.t
-     and type Loc.t = AccessSem.Dom.A.t
-     and type PowLoc.t = AccessSem.Dom.PowA.t
-     and type Access.t = AccessSem.Dom.Access.t
-
-module Make (AccessSem : AccessSem.S) :
-  S
-    with type Dom.t = AccessSem.Dom.t
      and type Loc.t = AccessSem.Dom.A.t
      and type PowLoc.t = AccessSem.Dom.PowA.t
      and type Access.t = AccessSem.Dom.Access.t

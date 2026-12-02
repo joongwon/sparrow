@@ -11,8 +11,8 @@
 open AbsSem
 open BasicDom
 
-module type GENERIC = sig
-  include AbsSem.GENERIC
+module type S = sig
+  include AbsSem.S
 
   module Access :
     Access.S with type t = Dom.Access.t and type Info.t = Dom.Access.Info.t
@@ -26,9 +26,7 @@ module type GENERIC = sig
     Access.info
 end
 
-module type S = GENERIC with type program := Global.t
-
-module MakeGeneric (Sem : AbsSem.GENERIC) = struct
+module Make (Sem : AbsSem.S) = struct
   include Sem
   module Access = Sem.Dom.Access
 
@@ -43,9 +41,3 @@ module MakeGeneric (Sem : AbsSem.GENERIC) = struct
     let _ = f node (mem, program) in
     Dom.return_access ()
 end
-
-module Make (Sem : AbsSem.S) = MakeGeneric (struct
-  type program = Global.t
-
-  include Sem
-end)

@@ -11,7 +11,8 @@
 (** Abstract semantics of taint analysis *)
 include
   AbsSem.S
-    with type Dom.t = TaintDom.Mem.t
+    with type program = Global.t
+     and type Dom.t = TaintDom.Mem.t
      and type Dom.A.t = BasicDom.Loc.t
      and type Dom.PowA.t = BasicDom.PowLoc.t
 

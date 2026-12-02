@@ -4,7 +4,7 @@ open Sparrow_cil
 open Global
 open Report
 open Vocab
-module Analysis = SparseAnalysis.Make (TaintSem)
+module Analysis = SparseAnalysis.Make (SparrowSkeleton) (TaintSem)
 module Table = Analysis.Table
 module Spec = Analysis.Spec
 module Mem = TaintDom.Mem

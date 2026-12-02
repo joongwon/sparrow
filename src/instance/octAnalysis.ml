@@ -20,7 +20,7 @@ open ItvAnalysis
 open OctDom
 open AlarmExp
 open Report
-module Analysis = SparseAnalysis.MakeWithAccess (OctSem)
+module Analysis = SparseAnalysis.MakeWithAccess (SparrowSkeleton) (OctSem)
 module Table = Analysis.Table
 module Spec = Analysis.Spec
 module Mem = OctDom.Mem

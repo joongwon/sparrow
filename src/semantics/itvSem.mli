@@ -11,7 +11,8 @@
 (** Abstract semantics of interval analysis *)
 include
   AbsSem.S
-    with type Dom.t = ItvDom.Mem.t
+    with type program = Global.t
+     and type Dom.t = ItvDom.Mem.t
      and type Dom.A.t = BasicDom.Loc.t
      and type Dom.PowA.t = BasicDom.PowLoc.t
 

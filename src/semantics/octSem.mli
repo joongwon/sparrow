@@ -11,7 +11,8 @@
 (** Abstract semantics of octagon analysis *)
 include
   AccessSem.S
-    with type Dom.t = OctDom.Mem.t
+    with type program = Global.t
+     and type Dom.t = OctDom.Mem.t
      and type Dom.A.t = OctDom.Pack.t
      and type Dom.PowA.t = OctDom.PackConf.t
 

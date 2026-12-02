@@ -6,7 +6,7 @@
    control comes back from a callee's exit to the call's return site.
 
    The commands of the nodes are not the framework's: the semantics
-   (AbsSem.GENERIC) gives them their meaning, on the program it takes.
+   (AbsSem.S) gives them their meaning, on the program it takes.
    SparrowSkeleton is Sparrow's program (Global.t, InterCfg). *)
 
 module type S = sig

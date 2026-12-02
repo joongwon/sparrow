@@ -21,7 +21,7 @@ open OctImpactDom
 open AlarmExp
 open Report
 open ArrayBlk
-module Analysis = SparseAnalysis.Make (OctImpactSem)
+module Analysis = SparseAnalysis.Make (SparrowSkeleton) (OctImpactSem)
 module Table = Analysis.Table
 module Spec = Analysis.Spec
 module Mem = OctImpactDom.Mem

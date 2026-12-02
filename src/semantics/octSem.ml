@@ -19,6 +19,9 @@ open BasicDom
 open OctDom
 open BatTuple
 open Apron
+
+type program = Global.t
+
 module Dom = OctDom.Mem
 module Access = Dom.Access
 module Spec = Spec.Make (Dom)
