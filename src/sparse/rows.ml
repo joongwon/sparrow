@@ -193,10 +193,15 @@ struct
      input, so it can leave the stored output only if its input changed
      since the last visit, or the last visit stored a value below the
      transfer's (the store's normalization dropped a part); elsewhere it
-     stays included.  The first visit checks every cell. *)
+     stays included.  The first visit checks every cell, and so does a visit
+     while nothing is stored: a transfer may output nothing at all while it
+     does not apply (Sparch's, at a node not reached), not even the cells it
+     does not write, which it outputs from then on. *)
   let candidates rows i =
-    if not rows.visited.(i) then begin
+    if (not rows.visited.(i)) || Dom.is_empty rows.outputs.(i) then begin
       rows.visited.(i) <- true;
+      rows.changed.(i) <- [];
+      rows.retry.(i) <- [];
       List.init (Array.length rows.cells.(i)) Fun.id
     end
     else begin
