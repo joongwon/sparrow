@@ -77,7 +77,7 @@ struct
     ref (fun _ ~defs_at:_ ~proc_local:_ -> PowLoc.empty)
 
   (* The procedure and name of the variable a location is rooted at (SsaDug
-     routing); none unless an analysis sets it (SparcheAnalysis). *)
+     routing); none unless an analysis sets it (Sparche's Analysis). *)
   let variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref =
     ref (fun _ -> None)
 
