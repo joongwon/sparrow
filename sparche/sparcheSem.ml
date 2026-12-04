@@ -87,8 +87,8 @@ module Sem = struct
   let weak ctx = { ctx with mode = AbsSem.Weak }
 
   let var ctx vi =
-    if vi.vglob then Loc.Root (Loc.GVar vi.vname)
-    else Loc.Root (Loc.LVar (ctx.pid, vi.vname))
+    if vi.vglob then Loc.of_root (Loc.GVar vi.vname)
+    else Loc.of_root (Loc.LVar (ctx.pid, vi.vname))
 
   let defined global g = not (IrProgram.is_undef g global)
 
@@ -117,7 +117,7 @@ module Sem = struct
     | Const (CEnum (e, _, _)) -> eval ctx e mem
     | Const (CStr (str, _)) ->
         (* the literal's array decays to a pointer to its first element *)
-        Val.of_ptr (Ptr.decay (Ptr.var (Loc.Root (Loc.Lit (ctx.node, str)))))
+        Val.of_ptr (Ptr.decay (Ptr.var (Loc.of_root (Loc.Lit (ctx.node, str)))))
     | Const _ -> Val.of_int Itv.top
     | Lval ((host, NoOffset) as lv) when CilHelper.is_fun (typeOfLval lv) -> (
         (* a function designator *)
@@ -205,11 +205,11 @@ module Sem = struct
      the value of the scalar part at the path, read before any update. *)
   let updates ctx ptr typ src =
     let strong = ctx.mode = AbsSem.Strong && is_strong ctx ptr in
-    let paths = sp typ in
+    let paths = Path.scalars typ in
     Ptr.fold_keys
       (fun l acc ->
         List.fold_left
-          (fun acc p -> (extend l p, strong && not (List.mem E p), src p) :: acc)
+          (fun acc p -> (Loc.extend l p, strong && not (List.mem Path.Elem p), src p) :: acc)
           acc paths)
       ptr []
 
@@ -231,7 +231,7 @@ module Sem = struct
           | None ->
               let v =
                 Ptr.fold_keys
-                  (fun l acc -> Val.join (find (extend l path) mem) acc)
+                  (fun l acc -> Val.join (find (Loc.extend l path) mem) acc)
                   p Val.bot
               in
               Hashtbl.add tbl path v;
@@ -311,7 +311,7 @@ module Sem = struct
                  (fun i x ->
                    let v = List.nth vs i in
                    updates bind
-                     (Ptr.var (Loc.Root (Loc.LVar (g, x.vname))))
+                     (Ptr.var (Loc.of_root (Loc.LVar (g, x.vname))))
                      x.vtype (source ctx x.vtype v mem))
                  formals)
             @ acc
@@ -399,7 +399,7 @@ module Sem = struct
               Itv.zero str
           in
           Dom.weak_add
-            (Loc.Elem (Loc.Root (Loc.Lit (n, str))))
+            (Loc.extend (Loc.of_root (Loc.Lit (n, str))) [ Path.Elem ])
             (Val.of_int chars) mem)
         (apply ups mem) (IrProgram.literals ctx.global)
     in
@@ -423,7 +423,9 @@ module Sem = struct
     | IrCfg.Cmd.Calloc (lv, count, _, _) ->
         let m = Itv.prune Itv.Ge (eval ctx count mem).int Itv.one in
         let p =
-          Ptr.singleton (Loc.Elem (Loc.Root (Loc.Site ctx.node))) [ m; Itv.zero ]
+          Ptr.singleton
+            (Loc.extend (Loc.of_root (Loc.Site ctx.node)) [ Path.Elem ])
+            [ m; Itv.zero ]
         in
         (* or null, if it fails *)
         let v = { (Val.of_ptr p) with int = Itv.zero } in

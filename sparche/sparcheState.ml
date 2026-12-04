@@ -6,7 +6,7 @@ open SparcheDomain
 open SparcheAnalysis
 
 (* the header guards against a file of another build's format *)
-let header = "SPARROW-SPARCHE-STATE 5 " ^ Sys.ocaml_version
+let header = "SPARROW-SPARCHE-STATE 6 " ^ Sys.ocaml_version
 
 type t = {
   program : IrProgram.t;
@@ -18,7 +18,7 @@ type t = {
 
 (* the table of the common initial sequence rule (SparcheAnalysis.Cis) *)
 let init_cis (program : IrProgram.t) cis =
-  Hashtbl.reset sp_memo;
+  Hashtbl.reset Path.memo;
   if cis <> [] then
     Vocab.my_prerr_endline
       ("common initial sequence: "

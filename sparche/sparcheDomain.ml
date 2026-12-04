@@ -1,9 +1,108 @@
-(* The abstract domain of Sparche (SparcheSem): smashed locations, abstract
-   locations, values and the memory, and the locations of the scalar parts of
-   a value of a type. *)
+(* The abstract domain of Sparche (SparcheSem): the paths into a value of a
+   type, smashed locations (a root and a path), abstract locations, values
+   and the memory. *)
 
 open Sparrow_cil
 open BasicDom
+
+(* ********************** *
+ * Paths                  *
+ * ********************** *)
+
+(* The common initial sequence rule: the fields of a struct that begin like
+   one of the given structs (-cis) are the given struct's fields.  A field of
+   a struct S is identified with the field at the same position of such a
+   struct R when it and the fields before it have the types of R's
+   (attributes aside); the identified fields of S are a (possibly partial)
+   prefix of R's.  A field location is named by the struct and the field it
+   is identified with ([canon]), through a table made once: by default, or
+   for a struct no field of which is identified, the struct and the field
+   themselves.  (sparrow-sem-v3 c90eaa9: a field may be shared by several
+   structs.) *)
+module Cis = struct
+  (* struct key -> its field name -> the struct and field name it is *)
+  let table : (int, (string, string * string) Hashtbl.t) Hashtbl.t =
+    Hashtbl.create 64
+
+  let active = ref false
+
+  let init (file : file) names =
+    Hashtbl.reset table;
+    active := false;
+    let comps =
+      List.filter_map
+        (function GCompTag (ci, _) when ci.cstruct -> Some ci | _ -> None)
+        file.globals
+    in
+    let tsig t = typeSigWithAttrs (fun _ -> []) t in
+    List.iter
+      (fun name ->
+        match List.find_opt (fun ci -> ci.cname = name) comps with
+        | None -> prerr_endline ("-cis: no struct " ^ name)
+        | Some r ->
+            List.iter
+              (fun (s : compinfo) ->
+                let rec prefix sf rf =
+                  match (sf, rf) with
+                  | (f : fieldinfo) :: sf, (g : fieldinfo) :: rf
+                    when tsig f.ftype = tsig g.ftype && f.fbitfield = g.fbitfield
+                    ->
+                      (f.fname, (r.cname, g.fname)) :: prefix sf rf
+                  | _ -> []
+                in
+                if s.ckey <> r.ckey && not (Hashtbl.mem table s.ckey) then
+                  match prefix s.cfields r.cfields with
+                  | [] -> ()
+                  | fields ->
+                      let t = Hashtbl.create 4 in
+                      List.iter (fun (f, c) -> Hashtbl.replace t f c) fields;
+                      Hashtbl.replace table s.ckey t;
+                      active := true)
+              comps)
+      names;
+    Hashtbl.length table
+
+  (* the struct and field name of the location of field [f] of [ci] *)
+  let canon (ci : compinfo) f =
+    if not !active then (ci.cname, f)
+    else
+      match Hashtbl.find_opt table ci.ckey with
+      | None -> (ci.cname, f)
+      | Some t -> (
+          match Hashtbl.find_opt t f with Some c -> c | None -> (ci.cname, f))
+end
+
+(* A path into a value, from the outside in: the fields (named by their
+   structure and their name, Cis.canon) and the elements of the arrays it
+   goes through *)
+module Path = struct
+  type step = Field of string * string | Elem
+  type t = step list
+
+  let step_to_string = function Field (_, f) -> "." ^ f | Elem -> "[*]"
+  let to_string p = String.concat "" (List.map step_to_string p)
+  let memo : (int, t list) Hashtbl.t = Hashtbl.create 64
+
+  (* the paths of the scalar parts of a value of a type *)
+  let rec scalars typ =
+    match unrollType typ with
+    | TComp (ci, _) -> (
+        match Hashtbl.find_opt memo ci.ckey with
+        | Some paths -> paths
+        | None ->
+            let paths =
+              List.concat_map
+                (fun fi ->
+                  let c, f = Cis.canon ci fi.fname in
+                  List.map (fun p -> Field (c, f) :: p) (scalars fi.ftype))
+                ci.cfields
+            in
+            Hashtbl.add memo ci.ckey paths;
+            paths)
+    | TArray (t, _, _) -> List.map (fun p -> Elem :: p) (scalars t)
+    | TVoid _ | TFun _ -> []
+    | _ -> [ [] ]
+end
 
 (* ********************** *
  * Smashed locations      *
@@ -19,19 +118,24 @@ module Loc = struct
     | Reach
     | Dump of Node.t
 
-  (* a field is named by its structure and its name *)
-  type t = Root of root | Field of t * string * string | Elem of t
+  (* a root and a path into its value *)
+  type t = { root : root; path : Path.t }
 
   let compare = compare
+  let of_root r = { root = r; path = [] }
+  let root l = l.root
 
-  let rec root = function Root r -> r | Field (l, _, _) | Elem l -> root l
+  (* the location of a path into the value at [l] *)
+  let extend l p = { l with path = l.path @ p }
+
+  (* the elements of an array: the location's path ends in [Elem] *)
+  let is_elem l =
+    match List.rev l.path with Path.Elem :: _ -> true | _ -> false
 
   (* the number of slots *)
-  let rec slots = function
-    | Root (Site _) -> 1
-    | Root _ -> 0
-    | Field (l, _, _) -> slots l
-    | Elem l -> slots l + 1
+  let slots l =
+    (match l.root with Site _ -> 1 | _ -> 0)
+    + List.length (List.filter (( = ) Path.Elem) l.path)
 
   let string_of_root = function
     | GVar x -> x
@@ -42,15 +146,11 @@ module Loc = struct
     | Reach -> "@reach"
     | Dump n -> "@dump" ^ Node.to_string n
 
-  let rec to_string = function
-    | Root r -> string_of_root r
-    | Field (l, _, f) -> to_string l ^ "." ^ f
-    | Elem l -> to_string l ^ "[*]"
-
+  let to_string l = string_of_root l.root ^ Path.to_string l.path
   let pp fmt l = Format.pp_print_string fmt (to_string l)
-  let reach = Root Reach
-  let dump c = Root (Dump c)
-  let ret p = Root (Ret p)
+  let reach = of_root Reach
+  let dump c = of_root (Dump c)
+  let ret p = of_root (Ret p)
 end
 
 module LocMap = Map.Make (Loc)
@@ -115,14 +215,14 @@ module Ptr = struct
   let map_keys f p = LocMap.fold (fun l s -> LocMap.add (f l) s) p bot
 
   (* L.phi *)
-  let field comp fld = map_keys (fun l -> Loc.Field (l, comp, fld))
+  let field comp fld = map_keys (fun l -> Loc.extend l [ Path.Field (comp, fld) ])
 
   (* L[0], or L[z] for an indexing lvalue *)
   let index z p =
     LocMap.fold
       (fun l s acc ->
         match tuple (s @ [ z ]) with
-        | Some s -> LocMap.add (Loc.Elem l) s acc
+        | Some s -> LocMap.add (Loc.extend l [ Path.Elem ]) s acc
         | None -> acc)
       p bot
 
@@ -137,21 +237,20 @@ module Ptr = struct
   let shift p z =
     LocMap.fold
       (fun l s acc ->
-        match l with
-        | Loc.Elem _ -> (
-            let t, last = split_last s in
-            match tuple (t @ [ Itv.plus last z ]) with
-            | Some s -> LocMap.add l s acc
-            | None -> acc)
-        | _ -> acc)
+        if not (Loc.is_elem l) then acc
+        else
+          let t, last = split_last s in
+          match tuple (t @ [ Itv.plus last z ]) with
+          | Some s -> LocMap.add l s acc
+          | None -> acc)
       p bot
 
   (* L1 -pp L2 *)
   let diff p1 p2 =
     LocMap.fold
       (fun l s acc ->
-        match (l, LocMap.find_opt l p2) with
-        | Loc.Elem _, Some s' ->
+        match LocMap.find_opt l p2 with
+        | Some s' when Loc.is_elem l ->
             Itv.join acc (Itv.minus (snd (split_last s)) (snd (split_last s')))
         | _ -> acc)
       p1 Itv.bot
@@ -246,99 +345,3 @@ end
 module Raw = MapDom.MakeCPO (Loc) (Val)
 module Dom = InstrumentedMem.Make (Raw)
 module Spec = Spec.Make (Dom)
-
-(* ********************** *
- * Locations of a type    *
- * ********************** *)
-
-(* The common initial sequence rule: the fields of a struct that begin like
-   one of the given structs (-cis) are the given struct's fields.  A field of
-   a struct S is identified with the field at the same position of such a
-   struct R when it and the fields before it have the types of R's
-   (attributes aside); the identified fields of S are a (possibly partial)
-   prefix of R's.  A field location is named by the struct and the field it
-   is identified with ([canon]), through a table made once: by default, or
-   for a struct no field of which is identified, the struct and the field
-   themselves.  (sparrow-sem-v3 c90eaa9: a field may be shared by several
-   structs.) *)
-module Cis = struct
-  (* struct key -> its field name -> the struct and field name it is *)
-  let table : (int, (string, string * string) Hashtbl.t) Hashtbl.t =
-    Hashtbl.create 64
-
-  let active = ref false
-
-  let init (file : file) names =
-    Hashtbl.reset table;
-    active := false;
-    let comps =
-      List.filter_map
-        (function GCompTag (ci, _) when ci.cstruct -> Some ci | _ -> None)
-        file.globals
-    in
-    let tsig t = typeSigWithAttrs (fun _ -> []) t in
-    List.iter
-      (fun name ->
-        match List.find_opt (fun ci -> ci.cname = name) comps with
-        | None -> prerr_endline ("-cis: no struct " ^ name)
-        | Some r ->
-            List.iter
-              (fun (s : compinfo) ->
-                let rec prefix sf rf =
-                  match (sf, rf) with
-                  | (f : fieldinfo) :: sf, (g : fieldinfo) :: rf
-                    when tsig f.ftype = tsig g.ftype && f.fbitfield = g.fbitfield
-                    ->
-                      (f.fname, (r.cname, g.fname)) :: prefix sf rf
-                  | _ -> []
-                in
-                if s.ckey <> r.ckey && not (Hashtbl.mem table s.ckey) then
-                  match prefix s.cfields r.cfields with
-                  | [] -> ()
-                  | fields ->
-                      let t = Hashtbl.create 4 in
-                      List.iter (fun (f, c) -> Hashtbl.replace t f c) fields;
-                      Hashtbl.replace table s.ckey t;
-                      active := true)
-              comps)
-      names;
-    Hashtbl.length table
-
-  (* the struct and field name of the location of field [f] of [ci] *)
-  let canon (ci : compinfo) f =
-    if not !active then (ci.cname, f)
-    else
-      match Hashtbl.find_opt table ci.ckey with
-      | None -> (ci.cname, f)
-      | Some t -> (
-          match Hashtbl.find_opt t f with Some c -> c | None -> (ci.cname, f))
-end
-
-(* Smashed scalar paths *)
-type step = F of string * string | E
-
-let rec extend l = function
-  | [] -> l
-  | F (c, f) :: p -> extend (Loc.Field (l, c, f)) p
-  | E :: p -> extend (Loc.Elem l) p
-
-let sp_memo : (int, step list list) Hashtbl.t = Hashtbl.create 64
-
-let rec sp typ =
-  match unrollType typ with
-  | TComp (ci, _) -> (
-      match Hashtbl.find_opt sp_memo ci.ckey with
-      | Some paths -> paths
-      | None ->
-          let paths =
-            List.concat_map
-              (fun fi ->
-                let c, f = Cis.canon ci fi.fname in
-                List.map (fun p -> F (c, f) :: p) (sp fi.ftype))
-              ci.cfields
-          in
-          Hashtbl.add sp_memo ci.ckey paths;
-          paths)
-  | TArray (t, _, _) -> List.map (fun p -> E :: p) (sp t)
-  | TVoid _ | TFun _ -> []
-  | _ -> [ [] ]
