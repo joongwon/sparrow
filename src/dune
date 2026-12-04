@@ -11,7 +11,8 @@
   (pps ppx_compare ppx_deriving.std))
  (flags :standard -w -7-27-32-33-34-38-39-9)
  (modules
-  (:standard \ main vis server serverPage sparche sparcheAnalysis))
+  (:standard \ main vis server serverPage sparche sparcheAnalysis
+    sparcheState sparcheReport))
  (modules_without_implementation absDom absSem))
 
 (executables
@@ -29,9 +30,9 @@
  (flags :standard -w -7-27-32-33-34-38-39-9)
  (modules server serverPage))
 
-(executable
- (name sparche)
- (public_name sparche)
+(executables
+ (names sparche sparcheReport)
+ (public_names sparche sparche-report)
  (libraries sparrow_lib findlib findlib.internal findlib.dynload dynlink)
  (flags :standard -w -7-27-32-33-34-38-39-9)
- (modules sparche sparcheAnalysis))
+ (modules sparche sparcheReport sparcheAnalysis sparcheState))
