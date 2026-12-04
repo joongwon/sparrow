@@ -1,0 +1,11 @@
+; Sparche: the C front end, the IR, the analysis and its programs
+
+(include_subdirs unqualified)
+
+(executables
+ (names sparche sparcheReport sparcheIr)
+ (public_names sparche sparche-report sparche-ir)
+ (libraries sparse itv batteries goblint-cil goblint-cil.makecfg str)
+ (preprocess
+  (pps ppx_compare ppx_deriving.std))
+ (flags :standard -w -7-27-32-33-34-38-39-9))

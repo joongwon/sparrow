@@ -5,13 +5,14 @@ which analyzers for other languages are to be derived. It analyzes C programs
 on the sparse analysis framework of [Sparrow][sparrow], the static analyzer for
 C from which this repository started.
 
-- `src/sparse/`: the sparse analysis framework (def-use graph, worklist,
-  fixpoint), parameterized by a program skeleton (`Skeleton.S`) and an abstract
-  semantics (`AbsSem.S`)
-- `src/ir/`: Sparche's IR of a C program and its translation from CIL
-- `src/sparche/`: the Sparche analysis and its programs
-- `src/domain/`, `src/program/`, `src/core/`, `src/util/`: the domains, node
-  identities, front end and utilities they share
+- `sparse/`: the `sparse` library, the sparse analysis framework (def-use
+  graph, worklist, fixpoint), parameterized by a program skeleton
+  (`Skeleton.S`) and an abstract semantics (`AbsSem.S`), with its utilities,
+  domains and the nodes of programs; it does not depend on CIL
+- `itv/`: the `itv` library, the interval domain
+- `sparche/`: the Sparche analyzer: the C front end (`c/`), Sparche's IR of a
+  C program and its translation from CIL (`ir/`), the analysis and its
+  programs
 
 ## Dependencies
 

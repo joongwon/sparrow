@@ -1,0 +1,13 @@
+; The sparse analysis framework: utilities, domains, the nodes of programs,
+; and the analysis
+
+(include_subdirs unqualified)
+
+(library
+ (name sparse)
+ (wrapped false)
+ (libraries batteries ocamlgraph yojson str unix)
+ (preprocess
+  (pps ppx_compare ppx_deriving.std))
+ (flags :standard -w -7-27-32-33-34-38-39-9)
+ (modules_without_implementation absDom absSem))

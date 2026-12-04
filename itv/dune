@@ -1,0 +1,9 @@
+; The interval domain
+
+(library
+ (name itv)
+ (wrapped false)
+ (libraries sparse batteries)
+ (preprocess
+  (pps ppx_compare ppx_deriving.std))
+ (flags :standard -w -7-27-32-33-34-38-39-9))
