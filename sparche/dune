@@ -3,7 +3,7 @@
 (include_subdirs unqualified)
 
 (executables
- (names sparche sparcheReport sparcheIr)
+ (names main report printIr)
  (public_names sparche sparche-report sparche-ir)
  (libraries sparse itv batteries goblint-cil goblint-cil.makecfg str)
  (preprocess

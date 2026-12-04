@@ -1,6 +1,6 @@
-(* The abstract domain of Sparche (SparcheSem): the paths into a value of a
-   type, smashed locations (a root and a path), abstract locations, values
-   and the memory. *)
+(* The abstract domain of Sparche (Sem): the paths into a value of a type,
+   smashed locations (a root and a path), abstract locations, values and the
+   memory. *)
 
 open Sparrow_cil
 open BasicDom

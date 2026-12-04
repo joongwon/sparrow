@@ -1,17 +1,15 @@
 (* sparche-report: report on a result of Sparche that sparche saved
-   (SparcheState): where the flow-sensitive memories exceed the pre-analysis
+   (AnalysisResult): where the flow-sensitive memories exceed the pre-analysis
    one, the nodes not reached, the calls that do not return, the callees at
    calls through pointers, and sparrow_print. *)
 
 open Sparrow_cil
 open BasicDom
-open SparcheDomain
-open SparcheSem
-open SparcheAnalysis
+open Domain
 
 let dump = ref false
 let dump_proc = ref ""
-let state = ref ""
+let result = ref ""
 
 let opts =
   [
@@ -108,7 +106,9 @@ let report (program : IrProgram.t) premem inputof outputof =
   Printf.printf "calls reached that do not return: %d\n" (List.length stuck);
   List.iter
     (fun c ->
-      let callees = callees_at program (Analysis.Table.find c inputof) c in
+      let callees =
+        Analysis.callees_at program (Analysis.Table.find c inputof) c
+      in
       Printf.printf "  %s %s: %s\n" (Node.to_string c)
         (CilHelper.s_location
            (IrCfg.Cmd.location_of (IrProgram.cmdof program c)))
@@ -122,8 +122,10 @@ let report (program : IrProgram.t) premem inputof outputof =
         | IrCfg.Cmd.Ccall (_, Lval (Var _, NoOffset), _, _) ->
             (k, fs, fi, narrower)
         | IrCfg.Cmd.Ccall _ ->
-            let a = callees_at program (Analysis.Table.find n inputof) n in
-            let b = callees_at program premem n in
+            let a =
+              Analysis.callees_at program (Analysis.Table.find n inputof) n
+            in
+            let b = Analysis.callees_at program premem n in
             let ca = PowProc.cardinal a and cb = PowProc.cardinal b in
             Printf.printf "  call %s %s (input binds %d): %s / %s\n"
               (Node.to_string n)
@@ -189,12 +191,12 @@ let () =
   Printexc.record_backtrace true;
   Arg.parse (Arg.align opts)
     (fun s ->
-      if !state <> "" then raise (Arg.Bad "one saved result only");
-      state := s)
-    "Usage: sparche-report [options] STATE";
-  if !state = "" then begin
+      if !result <> "" then raise (Arg.Bad "one saved result only");
+      result := s)
+    "Usage: sparche-report [options] RESULT";
+  if !result = "" then begin
     prerr_endline "sparche-report: no saved result (sparche -save FILE)";
     exit 2
   end;
-  let st = SparcheState.load !state in
-  report st.program st.premem st.inputof st.outputof
+  let r = AnalysisResult.load !result in
+  report r.program r.premem r.inputof r.outputof

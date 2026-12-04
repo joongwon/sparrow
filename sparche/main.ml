@@ -1,12 +1,11 @@
-(* sparche: the Sparche analysis (SparcheAnalysis) on the sparse analysis
-   framework, after its own flow-insensitive pre-analysis. It saves the result
-   (SparcheState), on which sparche-report reports. *)
+(* sparche: the Sparche analysis (Analysis) on the sparse analysis framework,
+   after its own flow-insensitive pre-analysis.  It saves the result
+   (AnalysisResult), on which sparche-report reports. *)
 
 open Sparrow_cil
 open BasicDom
-open SparcheAnalysis
 
-let save = ref "sparche.state"
+let save = ref "sparche.result"
 let cis = ref []
 
 let opts =
@@ -19,7 +18,7 @@ let opts =
     ( "-save",
       Arg.Set_string save,
       "FILE Save the analysis result for sparche-report here (default: \
-       sparche.state)" );
+       sparche.result)" );
   ]
   @ Options.opts @ Itv.opts
 
@@ -27,17 +26,18 @@ let analyze () =
   Sparrow_cil.initCIL ();
   let file = Frontend.parse () |> Frontend.makeCFGinfo in
   let program = IrProgram.init file in
-  SparcheState.init_cis program !cis;
+  AnalysisResult.init_cis program !cis;
   let program, premem =
-    StepManager.stepf true "Sparche pre-analysis" pre_analysis program
+    StepManager.stepf true "Sparche pre-analysis" Analysis.pre_analysis
+      program
   in
   let program, inputof, outputof =
-    StepManager.stepf true "Sparche sparse analysis" do_analysis
+    StepManager.stepf true "Sparche sparse analysis" Analysis.do_analysis
       (program, premem)
   in
-  let st = { SparcheState.program; premem; inputof; outputof; cis = !cis } in
+  let r = { AnalysisResult.program; premem; inputof; outputof; cis = !cis } in
   StepManager.stepf true ("Save the result to " ^ !save)
-    (SparcheState.save !save) st
+    (AnalysisResult.save !save) r
 
 let () =
   Printexc.record_backtrace true;

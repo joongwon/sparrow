@@ -1,8 +1,8 @@
 (* Sparche (pronounced "spark"): the archetype of sparse analysis, from which
    analyzers for other languages are to be derived; here on the sparse
-   analysis framework for C.  Its domain is SparcheDomain and its abstract
-   semantics SparcheSem; this is the analysis: the sparse analysis of the
-   semantics (Analysis), after the pre-analysis.
+   analysis framework for C.  Its domain is Domain and its abstract semantics
+   Sem; this is the analysis: the sparse analysis of the semantics, after
+   the pre-analysis.
 
    The pre-analysis runs the same transfer with weak updates, and with
    widening, to a flow-insensitive fixpoint: its memory is the premem of the
@@ -11,13 +11,12 @@
    procedures are recursive, for strong updates). *)
 
 open BasicDom
-open SparcheDomain
-open SparcheSem
+open Domain
 
-module Analysis = SparseAnalysis.Make (IrSkeleton) (Sem)
+include SparseAnalysis.Make (IrSkeleton) (Sem)
 
 let () =
-  Analysis.variable_of :=
+  variable_of :=
     fun l ->
       match Loc.root l with
       | Loc.LVar (p, x) -> Some (p, x)
@@ -26,7 +25,7 @@ let () =
 
 (* the frame locals of the recursive procedures *)
 let () =
-  Analysis.frame_locals_of :=
+  frame_locals_of :=
     fun program ~defs_at:_ ~proc_local ->
       List.fold_left
         (fun acc pid ->
@@ -35,7 +34,7 @@ let () =
             Dom.PowA.filter
               (fun l ->
                 match Loc.root l with
-                | Loc.LVar (p, x) -> p = pid && is_frame_local program p x
+                | Loc.LVar (p, x) -> p = pid && Sem.is_frame_local program p x
                 | _ -> false)
               (proc_local pid)
             |> Dom.PowA.union acc)
@@ -102,6 +101,6 @@ let pre_analysis (program : IrProgram.t) =
 let do_analysis (program, premem) =
   let locset = Dom.keys premem in
   let spec =
-    { Spec.locset; locset_fs = Analysis.flow_sensitive locset; premem }
+    { Spec.locset; locset_fs = flow_sensitive locset; premem }
   in
-  Analysis.perform spec program
+  perform spec program

@@ -30,7 +30,7 @@ $ dune build
 ## Run
 
 ```sh
-# analyze preprocessed C files and save the result (default: sparche.state)
+# analyze preprocessed C files and save the result (default: sparche.result)
 $ dune exec sparche -- [-cis S1,S2] [-save FILE] files...
 # report on a saved result
 $ dune exec sparche-report -- [-dump | -dump_proc NAME] FILE
