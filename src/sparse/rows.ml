@@ -195,7 +195,7 @@ struct
      transfer's (the store's normalization dropped a part); elsewhere it
      stays included.  The first visit checks every cell, and so does a visit
      while nothing is stored: a transfer may output nothing at all while it
-     does not apply (Sparch's, at a node not reached), not even the cells it
+     does not apply (Sparche's, at a node not reached), not even the cells it
      does not write, which it outputs from then on. *)
   let candidates rows i =
     if (not rows.visited.(i)) || Dom.is_empty rows.outputs.(i) then begin

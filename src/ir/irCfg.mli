@@ -1,4 +1,4 @@
-(** The IR of Sparch: a procedure's control-flow graph and its translation from
+(** The IR of Sparche: a procedure's control-flow graph and its translation from
     CIL (Sparrow's IntraCfg without Sparrow's own code generation, with
     library functions' synthetic bodies) *)
 

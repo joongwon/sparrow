@@ -1,9 +1,9 @@
-(* sparch: the Sparch analysis (SparchAnalysis) on the sparse analysis
+(* sparche: the Sparche analysis (SparcheAnalysis) on the sparse analysis
    framework, after its own flow-insensitive pre-analysis. *)
 
 open Sparrow_cil
 open BasicDom
-open SparchAnalysis
+open SparcheAnalysis
 
 let dump = ref false
 let dump_proc = ref ""
@@ -201,7 +201,7 @@ let report (program : IrProgram.t) premem inputof outputof =
 
 (* The saved result: the header guards against a file of another build's
    format. *)
-let header = "SPARROW-SPARCH-STATE 3 " ^ Sys.ocaml_version
+let header = "SPARROW-SPARCHE-STATE 3 " ^ Sys.ocaml_version
 
 type state = {
   program : IrProgram.t;
@@ -224,7 +224,7 @@ let load_state path : state =
   close_in ic;
   st
 
-(* the table of the common initial sequence rule (SparchAnalysis.Cis) *)
+(* the table of the common initial sequence rule (SparcheAnalysis.Cis) *)
 let init_cis (program : IrProgram.t) =
   Hashtbl.reset sp_memo;
   if !cis <> [] then
@@ -239,10 +239,11 @@ let analyze () =
   let program = IrProgram.init file in
   init_cis program;
   let program, premem =
-    StepManager.stepf true "Sparch pre-analysis" pre_analysis program
+    StepManager.stepf true "Sparche pre-analysis" pre_analysis program
   in
   let program, inputof, outputof =
-    StepManager.stepf true "Sparch sparse analysis" do_analysis (program, premem)
+    StepManager.stepf true "Sparche sparse analysis" do_analysis
+      (program, premem)
   in
   let st = { program; premem; inputof; outputof } in
   if !save <> "" then
@@ -251,7 +252,7 @@ let analyze () =
 
 let () =
   Printexc.record_backtrace true;
-  Arg.parse (Arg.align opts) Frontend.args "Usage: sparch [options] files";
+  Arg.parse (Arg.align opts) Frontend.args "Usage: sparche [options] files";
   if !print_ir then begin
     Sparrow_cil.initCIL ();
     let program =

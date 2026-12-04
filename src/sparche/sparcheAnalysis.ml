@@ -1,9 +1,9 @@
-(* Sparch (pronounced "spark"): the archetype of sparse analysis, from which
+(* Sparche (pronounced "spark"): the archetype of sparse analysis, from which
    analyzers for other languages are to be derived; here on the sparse
    analysis framework for C.
 
    The abstract semantics is that of "A New Abstract Semantics for Sparrow"
-   (sparrow-sem-v3, revision 2d59762), on the IR of Sparch (IrProgram):
+   (sparrow-sem-v3, revision 2d59762), on the IR of Sparche (IrProgram):
 
    - Smashed locations [Loc]: roots (globals [x], locals [x_f], return
      variables [ret_f], allocation sites [a]) extended by fields and [[*]].

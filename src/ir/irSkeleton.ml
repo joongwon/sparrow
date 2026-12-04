@@ -1,4 +1,4 @@
-(* The IR of Sparch (IrProgram) as the skeleton of the sparse analysis
+(* The IR of Sparche (IrProgram) as the skeleton of the sparse analysis
    framework *)
 
 type t = IrProgram.t

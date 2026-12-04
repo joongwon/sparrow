@@ -1,4 +1,4 @@
-(* The IR of Sparch: a program, the graphs of its procedures (IrCfg), among
+(* The IR of Sparche: a program, the graphs of its procedures (IrCfg), among
    them the synthetic bodies of the library functions it uses, and of
    the global procedure, which initializes the globals and calls main, with
    the call edges and the call graph that an analysis adds.
