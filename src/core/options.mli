@@ -13,7 +13,9 @@
 (** {2 Sparse Analysis} *)
 
 val dug : bool ref
-val pfs : int ref
+
+val fi : string list ref
+(** patterns of the names of the locations to analyze flow-insensitively *)
 val narrow : bool ref
 val unsound_recursion : bool ref
 

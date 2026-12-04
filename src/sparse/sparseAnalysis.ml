@@ -44,6 +44,7 @@ module type S = sig
     ref
 
   val variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref
+  val flow_sensitive : Dom.PowA.t -> Dom.PowA.t
   val perform : Spec.t -> program -> program * Table.t * Table.t
 end
 
@@ -224,16 +225,38 @@ struct
           Table.add node mem_with_access t)
       nodes inputof
 
+  (* whether some locations are flow-insensitive: they read the
+     pre-analysis memory *)
+  let partial spec = not (PowLoc.subset spec.Spec.locset spec.Spec.locset_fs)
+
+  (* the locations whose names match no pattern of -fi *)
+  let flow_sensitive locset =
+    match !Options.fi with
+    | [] -> locset
+    | patterns ->
+        let regexps = List.map Str.regexp patterns in
+        let matches l =
+          let name = Dom.A.to_string l in
+          List.exists
+            (fun r ->
+              try
+                ignore (Str.search_forward r name 0);
+                true
+              with Not_found -> false)
+            regexps
+        in
+        PowLoc.filter (fun l -> not (matches l)) locset
+
   let initialize : Spec.t -> program -> DUGraph.t -> Access.t -> Table.t =
    fun spec global dug access ->
     Table.add (P.start global) (Sem.initial spec.Spec.locset) Table.empty
-    |> cond (!Options.pfs < 100)
+    |> cond (partial spec)
          (bind_fi_locs global spec.Spec.premem dug access)
          id
 
   let finalize spec global dug access (worklist, (global, inputof, outputof)) =
     let inputof =
-      if !Options.pfs < 100 then
+      if partial spec then
         bind_unanalyzed_node global spec.Spec.premem dug access inputof
       else inputof
     in

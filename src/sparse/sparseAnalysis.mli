@@ -43,7 +43,15 @@ module type S = sig
   (** The procedure and name of the variable a location is rooted at, for the
       def-use routing (SsaDug); none by default. *)
 
+  val flow_sensitive : Dom.PowA.t -> Dom.PowA.t
+  (** The locations of a set whose names ([Dom.A.to_string]) contain a match
+      of no pattern of [-fi] (Options.fi): the flow-sensitive ones, for
+      [Spec.locset_fs]. *)
+
   val perform : Spec.t -> program -> program * Table.t * Table.t
+  (** The analysis of a program; the locations of [Spec.locset] not in
+      [Spec.locset_fs] are flow-insensitive: a node reads them from
+      [Spec.premem]. *)
 end
 
 module MakeWithAccess

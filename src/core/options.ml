@@ -10,7 +10,9 @@
 (***********************************************************************)
 (* Sparse analysis *)
 let dug = ref false
-let pfs = ref 100
+
+(* patterns of the names of the locations to analyze flow-insensitively *)
+let fi = ref []
 let narrow = ref false
 let unsound_recursion = ref false
 
@@ -39,10 +41,10 @@ let opts =
   [
     ("-dug", Arg.Set dug, " Print the def-use graph");
     ("-verbose", Arg.Int (fun x -> verbose := x), "N Verbose level (default: 1)");
-    ( "-pfs",
-      Arg.Int (fun x -> pfs := x),
-      "N Partial flow-sensitivity, 0-100 (0: flow-insensitive, 100: fully \
-       flow-sensitive; default: 100)" );
+    ( "-fi",
+      Arg.String (fun s -> fi := s :: !fi),
+      "PATTERN Analyze flow-insensitively the locations whose names contain \
+       PATTERN (a Str regular expression; repeatable)" );
     ("-profile", Arg.Set profile, " Profile");
     ("-narrow", Arg.Set narrow, " Narrow after widening");
     ( "-widen_thresholds",
