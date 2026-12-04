@@ -32,3 +32,14 @@ val remove_cast : Sparrow_cil.exp -> Sparrow_cil.exp
 val remove_coeff : Sparrow_cil.exp -> Sparrow_cil.exp
 val is_unsigned : Sparrow_cil.typ -> bool
 val byteSizeOf : Sparrow_cil.typ -> int
+
+val is_scalar : Sparrow_cil.typ -> bool
+(** not a structure, an array, void or a function *)
+
+val is_object : Sparrow_cil.typ -> bool
+(** the type of an object: not void or a function *)
+
+val is_fun : Sparrow_cil.typ -> bool
+
+val int_of_exp : Sparrow_cil.exp -> int option
+(** the value of a constant integer expression *)

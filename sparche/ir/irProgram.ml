@@ -217,6 +217,39 @@ let init (file : Sparrow_cil.file) =
   }
   |> remove_unreachable_nodes
 
+(** {2 Queries} *)
+
+(* the return type of a procedure *)
+let rtype g pid =
+  match (fundecof g pid).svar.vtype with
+  | Sparrow_cil.TFun (t, _, _, _) -> t
+  | _ -> Sparrow_cil.voidType
+
+let is_variadic g pid =
+  match Sparrow_cil.unrollType (fundecof g pid).svar.vtype with
+  | Sparrow_cil.TFun (_, _, va, _) -> va
+  | _ -> false
+
+(* The string literals of the commands, with their nodes *)
+let literals g =
+  let found = ref [] in
+  let visitor node =
+    object
+      inherit Sparrow_cil.nopCilVisitor
+
+      method! vexpr e =
+        match e with
+        | Sparrow_cil.Const (Sparrow_cil.CStr (str, _)) ->
+            found := (node, str) :: !found;
+            Sparrow_cil.SkipChildren
+        | _ -> Sparrow_cil.DoChildren
+    end
+  in
+  List.iter
+    (fun n -> IrCfg.Cmd.visit (visitor n) (cmdof g n))
+    (nodesof g);
+  List.sort_uniq compare !found
+
 (** {2 Print} *)
 
 let to_json g =

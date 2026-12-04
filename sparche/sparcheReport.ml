@@ -5,6 +5,8 @@
 
 open Sparrow_cil
 open BasicDom
+open SparcheDomain
+open SparcheSem
 open SparcheAnalysis
 
 let dump = ref false

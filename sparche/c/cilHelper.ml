@@ -189,3 +189,21 @@ let byteSizeOf typ =
     if !Options.verbose >= 2 then
       prerr_endline ("warn: Sparrow_cil.bitsSizeOf (" ^ s_type typ ^ ")");
     raise e
+
+(* a scalar type: not a structure, an array, void or a function *)
+let is_scalar typ =
+  match unrollType typ with
+  | TComp _ | TArray _ | TVoid _ | TFun _ -> false
+  | _ -> true
+
+(* the type of an object: not void or a function *)
+let is_object typ =
+  match unrollType typ with TVoid _ | TFun _ -> false | _ -> true
+
+let is_fun t = match unrollType t with TFun _ -> true | _ -> false
+
+(* the value of a constant integer expression *)
+let int_of_exp e =
+  match getInteger (constFold true e) with
+  | Some n -> ( try Some (Cilint.to_int n) with _ -> None)
+  | None -> None

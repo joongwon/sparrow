@@ -2,6 +2,7 @@
    the program, the pre-analysis memory, the inputs and outputs of the sparse
    analysis, and the structs of the common initial sequence rule. *)
 
+open SparcheDomain
 open SparcheAnalysis
 
 (* the header guards against a file of another build's format *)
