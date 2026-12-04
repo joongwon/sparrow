@@ -21,8 +21,9 @@ module Node : sig
   val make : unit -> t
   (** a new node *)
 
-  val fromCilStmt : Sparrow_cil.stmt -> t
-  (** the node of a CIL statement *)
+  val of_id : int -> t
+  (** the node of a given id (such as a statement's); [make] then makes nodes
+      of greater ids *)
 end
 
 module NodeSet : BatSet.S with type elt = Node.t

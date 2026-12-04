@@ -12,7 +12,6 @@
     the nodes of its statements. *)
 
 open Vocab
-open Sparrow_cil
 
 module Node = struct
   type t = ENTRY | EXIT | Node of int [@@deriving compare]
@@ -29,10 +28,10 @@ module Node = struct
   let exit = EXIT
   let nid = ref 0
 
-  let fromCilStmt : Sparrow_cil.stmt -> t =
-   fun s ->
-    if !nid < s.sid then nid := s.sid;
-    Node s.sid
+  let of_id : int -> t =
+   fun i ->
+    if !nid < i then nid := i;
+    Node i
 
   let make () =
     nid := !nid + 1;

@@ -503,19 +503,19 @@ let get_main_dec :
 
 let init : Sparrow_cil.fundec -> Sparrow_cil.location -> t =
  fun fd loc ->
-  let entry = Node.fromCilStmt (List.nth fd.sallstmts 0) in
+  let entry = Node.of_id (List.nth fd.sallstmts 0).sid in
   let g =
     (* add nodes *)
     (list_fold
        (fun s ->
-         add_node_with_cmd (Node.fromCilStmt s) (Cmd.fromCilStmt s.skind))
+         add_node_with_cmd (Node.of_id s.sid) (Cmd.fromCilStmt s.skind))
        fd.sallstmts
     >>>
     (* add edges *)
     list_fold
       (fun stmt ->
         list_fold
-          (fun succ -> add_edge (Node.fromCilStmt stmt) (Node.fromCilStmt succ))
+          (fun succ -> add_edge (Node.of_id stmt.sid) (Node.of_id succ.sid))
           stmt.succs)
       fd.sallstmts)
       (empty fd)
