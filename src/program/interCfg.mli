@@ -8,7 +8,8 @@
 (* See the LICENSE file for details.                                   *)
 (*                                                                     *)
 (***********************************************************************)
-(** Inter-procedural CFG *)
+(** The nodes of a program: a procedure and a node of its control-flow
+    graph (IntraCfg). *)
 
 module Proc : AbsDom.HASHABLE_SET with type t = string
 module ProcSet : BatSet.S with type elt = Proc.t
@@ -23,41 +24,11 @@ end
 
 module NodeSet : BatSet.S with type elt = Node.t
 
-type t
-(** Abstract type of inter-procedural CFG *)
-
-and pid = Proc.t
-and node = Node.t
+type pid = Proc.t
+type node = Node.t
 
 val global_proc : Proc.t
+(** the procedure of the program's global initialization *)
 
 val start_node : node
-(** Starting point of program *)
-
-val init : Sparrow_cil.file -> t
-val cfgof : t -> pid -> IntraCfg.t
-val mem_cfg : pid -> t -> bool
-val argsof : t -> pid -> Sparrow_cil.varinfo list
-val cmdof : t -> Node.t -> IntraCfg.cmd
-val pidsof : t -> pid list
-val nodesof : t -> Node.t list
-val entryof : t -> pid -> node
-val exitof : t -> pid -> node
-val callof : node -> t -> node
-val returnof : node -> t -> node
-val is_callnode : node -> t -> bool
-val is_returnnode : node -> t -> bool
-val is_inside_loop : node -> t -> bool
-val callnodesof : t -> node list
-val add_call_edge : Node.t -> Proc.t -> t -> t
-val get_callees : Node.t -> t -> ProcSet.t
-val is_undef : pid -> t -> bool
-val remove_function : pid -> t -> t
-val remove_node : node -> t -> t
-val unreachable_node : t -> NodeSet.t
-val fold_cfgs : (Proc.t -> IntraCfg.t -> 'a -> 'a) -> t -> 'a -> 'a
-val nodes_of_pid : t -> pid -> Node.t list
-
-(** {2 Print} *)
-
-val to_json : t -> Yojson.Safe.t
+(** the entry of [global_proc], where the program starts *)

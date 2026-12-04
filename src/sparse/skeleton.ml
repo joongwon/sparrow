@@ -7,7 +7,7 @@
 
    The commands of the nodes are not the framework's: the semantics
    (AbsSem.S) gives them their meaning, on the program it takes.
-   SparrowSkeleton is Sparrow's program (Global.t, InterCfg). *)
+   IrSkeleton is the program of Sparche's IR (IrProgram). *)
 
 module type S = sig
   type t

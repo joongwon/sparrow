@@ -65,13 +65,13 @@ struct
      site defines them.  A non-recursive procedure carries its reach without
      the proc-locals of itself and of its callees
      ([Access.find_proc_reach_wo_local]).  A recursive procedure carries its
-     reach without the proc-locals of the non-recursive procedures and
-     without the frame locals (FrameLocal): a non-recursive procedure's
-     proc-local is on no edge of that procedure's own entry or exit, so on
-     the edges of a recursive caller it reached no node that accesses it;
-     the proc-locals of a recursive procedure stay, since its activations
-     nest and its call edges are what joins them.  The reach of a procedure
-     holds no proc-local of a procedure it does not reach, so the
+     reach without the proc-locals of the non-recursive procedures and without
+     the frame locals (SparseAnalysis.frame_locals_of): a non-recursive
+     procedure's proc-local is on no edge of that procedure's own entry or
+     exit, so on the edges of a recursive caller it reached no node that
+     accesses it; the proc-locals of a recursive procedure stay, since its
+     activations nest and its call edges are what joins them.  The reach of a
+     procedure holds no proc-local of a procedure it does not reach, so the
      proc-locals of every non-recursive procedure are removed at once. *)
   let carried_info :
       program -> Access.t -> frame_locals:PowLoc.t -> pid -> Access.Info.t =
@@ -100,10 +100,10 @@ struct
 
   (* The routing of a set of locations through the def-use chains: the
      access restricted to them, the frame locals of recursive procedures
-     (FrameLocal), which leave every call edge, the locations a procedure's
-     call edges carry among the set ([carried], computed once per
-     procedure) and those the edges of a call in a given caller carry
-     ([edges], computed once per caller and callee). *)
+     (SparseAnalysis.frame_locals_of), which leave every call edge, the
+     locations a procedure's call edges carry among the set ([carried],
+     computed once per procedure) and those the edges of a call in a given
+     caller carry ([edges], computed once per caller and callee). *)
   type routing = {
     global : program;
     access : Access.t;

@@ -1,8 +1,8 @@
 (* The IR of Sparche: a procedure's control-flow graph and its translation
    from CIL.
 
-   It starts as Sparrow's IR (IntraCfg) without Sparrow's own code
-   generation:
+   It started as Sparrow's IR (the CFG of Sparrow's IntraCfg, since removed)
+   without Sparrow's own code generation:
    - no allocation of declared arrays and structures (Calloc of a static
      block, with the loops for nested arrays and the assignments of their
      pointers to array lvalues): arrays and structures are inline;
@@ -19,8 +19,8 @@
      their storage, zero initialization and functions;
    - a library function (declared, not defined) has a synthetic body of
      ordinary commands and [lv := any] (Cany), as the document allows.
-   The nodes are Sparrow's (IntraCfg.Node), the identity of nodes the sparse
-   framework takes. *)
+   The nodes are IntraCfg.Node, the identity of nodes the sparse framework
+   takes. *)
 
 open Vocab
 open Sparrow_cil

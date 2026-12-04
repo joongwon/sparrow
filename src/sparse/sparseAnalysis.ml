@@ -64,9 +64,9 @@ struct
   module PowLoc = Sem.Dom.PowA
   module Rows = Rows.Make (Dom) (DUGraph) (Worklist)
 
-  (* The frame locals of the program (FrameLocal), from the global state and
-     the access; the interval instance sets it (ItvAnalysis), others have
-     none. *)
+  (* The frame locals of the program, from the global state and the access:
+     locations that leave every call edge of a recursive procedure; none
+     unless an analysis sets it. *)
   let frame_locals_of :
       (program ->
       defs_at:(BasicDom.Node.t -> PowLoc.t) ->
@@ -76,8 +76,7 @@ struct
     ref (fun _ ~defs_at:_ ~proc_local:_ -> PowLoc.empty)
 
   (* The procedure and name of the variable a location is rooted at (SsaDug
-     routing); the interval instance sets it (ItvAnalysis, FrameLocal.variable),
-     others know no variables. *)
+     routing); none unless an analysis sets it (SparcheAnalysis). *)
   let variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref =
     ref (fun _ -> None)
 
@@ -255,9 +254,8 @@ struct
     let access =
       StepManager.stepf false "Access Analysis"
         (fun premem ->
-          FrameLocal.without (fun () ->
-              AccessAnalysis.perform global spec.Spec.locset
-                (Sem.run Strong spec) premem))
+          AccessAnalysis.perform global spec.Spec.locset
+            (Sem.run Strong spec) premem)
         spec.Spec.premem
     in
     let frame_locals =

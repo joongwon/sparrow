@@ -4,35 +4,18 @@
  (name sparrow_lib)
  (public_name sparrow.lib)
  (wrapped false)
- (libraries batteries findlib findlib.internal dynlink goblint-cil
-   goblint-cil.makecfg gmp apron apron.octMPQ ocamlgraph yojson pyml threads
-   str unix num)
+ (libraries batteries goblint-cil goblint-cil.makecfg ocamlgraph yojson str
+   unix)
  (preprocess
   (pps ppx_compare ppx_deriving.std))
  (flags :standard -w -7-27-32-33-34-38-39-9)
  (modules
-  (:standard \ main vis server serverPage sparche sparcheAnalysis
-    sparcheState sparcheReport sparcheIr))
+  (:standard \ sparche sparcheAnalysis sparcheState sparcheReport sparcheIr))
  (modules_without_implementation absDom absSem))
-
-(executables
- (names main vis)
- (public_names sparrow sparrow-vis)
- (libraries sparrow_lib findlib findlib.internal findlib.dynload dynlink)
- (flags :standard -w -7-27-32-33-34-38-39-9)
- (modules main vis))
-
-(executable
- (name server)
- (public_name sparrow-server)
- (libraries sparrow_lib tiny_httpd threads.posix unix yojson findlib
-   findlib.internal findlib.dynload dynlink)
- (flags :standard -w -7-27-32-33-34-38-39-9)
- (modules server serverPage))
 
 (executables
  (names sparche sparcheReport sparcheIr)
  (public_names sparche sparche-report sparche-ir)
- (libraries sparrow_lib findlib findlib.internal findlib.dynload dynlink)
+ (libraries sparrow_lib)
  (flags :standard -w -7-27-32-33-34-38-39-9)
  (modules sparche sparcheReport sparcheIr sparcheAnalysis sparcheState))

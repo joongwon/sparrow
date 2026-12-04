@@ -4,17 +4,14 @@
 
 (package
  (name sparrow)
- (synopsis "Static analyzer for C")
- (description "Sparrow is a state-of-the-art static analyzer that aims to verify the absence of fatal bugs in C source.")
+ (synopsis "A sparse analysis framework and Sparche, an analyzer for C on it")
+ (description "Sparrow's sparse analysis framework and Sparche, the archetype of sparse analysis, from which analyzers for other languages are to be derived.")
  (depends
   (ocaml (and (>= 4.04.0) (< 5)))
   (dune (>= 2.1))
   batteries
   ocamlgraph
-  apron
   yojson
-  pyml
   ppx_compare
   ppx_deriving
-  goblint-cil
-  tiny_httpd))
+  goblint-cil))

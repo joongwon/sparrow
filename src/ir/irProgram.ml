@@ -3,9 +3,9 @@
    the global procedure, which initializes the globals and calls main, with
    the call edges and the call graph that an analysis adds.
 
-   It follows Sparrow's program (InterCfg and Global) without its own state
-   (the interval pre-analysis's memory and dump) and its IL optimization.
-   Nodes and procedures are Sparrow's (BasicDom.Node, BasicDom.Proc). *)
+   It started as Sparrow's program (since removed) without its state (the
+   interval pre-analysis's memory and dump) and its IL optimization.  Nodes
+   and procedures are BasicDom.Node and BasicDom.Proc. *)
 
 open Vocab
 module Node = InterCfg.Node

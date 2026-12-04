@@ -1,5 +1,5 @@
 (** The IR of Sparche: a procedure's control-flow graph and its translation from
-    CIL (Sparrow's IntraCfg without Sparrow's own code generation, with
+    CIL (Sparrow's former IR without Sparrow's own code generation, with
     library functions' synthetic bodies) *)
 
 module Node = IntraCfg.Node

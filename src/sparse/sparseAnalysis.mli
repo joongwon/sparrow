@@ -34,13 +34,14 @@ module type S = sig
     proc_local:(InterCfg.pid -> Dom.PowA.t) ->
     Dom.PowA.t)
     ref
-  (** The program's frame locals (FrameLocal) from the program, the definitions
-      of a node and a procedure's proc-local locations, computed after the
-      access analysis; none by default. *)
+  (** The program's frame locals (locations that leave every call edge of a
+      recursive procedure) from the program, the definitions of a node and a
+      procedure's proc-local locations, computed after the access analysis;
+      none by default. *)
 
   val variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref
   (** The procedure and name of the variable a location is rooted at, for the
-      def-use routing (SsaDug); the interval instance sets it. *)
+      def-use routing (SsaDug); none by default. *)
 
   val perform : Spec.t -> program -> program * Table.t * Table.t
 end

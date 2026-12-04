@@ -897,5 +897,5 @@ let pre_analysis (program : IrProgram.t) =
 
 let do_analysis (program, premem) =
   let locset = Dom.keys premem in
-  let spec = { Spec.empty with Spec.locset; locset_fs = locset; premem } in
+  let spec = { Spec.locset; locset_fs = locset; premem } in
   Analysis.perform spec program

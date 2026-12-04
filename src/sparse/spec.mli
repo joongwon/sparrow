@@ -14,12 +14,7 @@ module type S = sig
   type t = {
     locset : Dom.PowA.t;
     locset_fs : Dom.PowA.t;
-    ptrinfo : ItvDom.Table.t;
     premem : Dom.t;
-    (* unsoundness *)
-    unsound_lib : string BatSet.t;
-    unsound_update : bool;
-    unsound_bitwise : bool;
   }
 
   val empty : t
