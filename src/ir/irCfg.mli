@@ -40,6 +40,9 @@ module Cmd : sig
   val fromCilStmt : Sparrow_cil.stmtkind -> t
   val to_string : t -> string
   val location_of : t -> Sparrow_cil.location
+
+  val visit : Sparrow_cil.cilVisitor -> t -> unit
+  (** visit the expressions and lvalues of a command of the final graph *)
 end
 
 type t

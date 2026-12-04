@@ -20,6 +20,8 @@ type t = {
   cfgs : (pid, IrCfg.t) BatMap.t;
   call_edges : (node, ProcSet.t) BatMap.t;
   callgraph : CallGraph.t;
+  addr_taken : (pid * string) BatSet.t;
+      (** the locals whose address a command takes *)
 }
 
 let global_proc = InterCfg.global_proc
@@ -72,6 +74,40 @@ let add_call_edge node pid g =
   }
 
 let is_rec pid g = CallGraph.is_rec g.callgraph pid
+
+(** {2 Variables} *)
+
+let is_formal pid x g =
+  List.exists (fun (v : Sparrow_cil.varinfo) -> v.vname = x) (argsof g pid)
+
+(* whether a command takes the address of the local [x] of [pid] *)
+let is_addr_taken pid x g = BatSet.mem (pid, x) g.addr_taken
+
+(* The locals whose address a command takes: [&x...], or [x...] an array
+   that decays to the address of its first element *)
+let addr_taken_of cfgs =
+  BatMap.foldi
+    (fun pid cfg acc ->
+      let taken = ref acc in
+      let v =
+        object
+          inherit Sparrow_cil.nopCilVisitor
+
+          method! vexpr e =
+            (match e with
+            | Sparrow_cil.AddrOf (Sparrow_cil.Var x, _)
+            | Sparrow_cil.StartOf (Sparrow_cil.Var x, _)
+              when not x.vglob ->
+                taken := BatSet.add (pid, x.vname) !taken
+            | _ -> ());
+            Sparrow_cil.DoChildren
+        end
+      in
+      List.iter
+        (fun n -> IrCfg.Cmd.visit v (IrCfg.find_cmd n cfg))
+        (IrCfg.nodesof cfg);
+      !taken)
+    cfgs BatSet.empty
 
 (** {2 Construction} *)
 
@@ -172,7 +208,13 @@ let init (file : Sparrow_cil.file) =
             (Sparrow_cil.emptyFunction global_proc))
     |> BatMap.map (fun cfg -> IrCfg.compute_scc (IrCfg.compute_dom cfg))
   in
-  { file; cfgs; call_edges = BatMap.empty; callgraph = CallGraph.create () }
+  {
+    file;
+    cfgs;
+    call_edges = BatMap.empty;
+    callgraph = CallGraph.create ();
+    addr_taken = addr_taken_of cfgs;
+  }
   |> remove_unreachable_nodes
 
 (** {2 Print} *)

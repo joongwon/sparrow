@@ -5,7 +5,7 @@
 open SparcheAnalysis
 
 (* the header guards against a file of another build's format *)
-let header = "SPARROW-SPARCHE-STATE 4 " ^ Sys.ocaml_version
+let header = "SPARROW-SPARCHE-STATE 5 " ^ Sys.ocaml_version
 
 type t = {
   program : IrProgram.t;

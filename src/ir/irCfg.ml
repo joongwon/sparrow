@@ -87,6 +87,25 @@ module Cmd = struct
     | Creturn (_, l) | Cany (_, l) -> l
     | Cassume (_, l) -> l
     | _ -> Sparrow_cil.locUnknown
+
+  let visit : cilVisitor -> t -> unit =
+   fun v c ->
+    let exp e = ignore (visitCilExpr v e)
+    and lval lv = ignore (visitCilLval v lv) in
+    match c with
+    | Cset (lv, e, _) | Calloc (lv, e, _, _) ->
+        lval lv;
+        exp e
+    | Cassume (e, _) | Creturn (Some e, _) -> exp e
+    | Cany (lv, _) -> lval lv
+    | Ccall (lvo, f, args, _) ->
+        Option.iter lval lvo;
+        exp f;
+        List.iter exp args
+    | Casm (_, _, outs, ins, _, _) ->
+        List.iter (fun (_, _, lv) -> lval lv) outs;
+        List.iter (fun (_, _, e) -> exp e) ins
+    | Cinstr _ | Cif _ | CLoop _ | Creturn (None, _) | Cskip -> ()
 end
 
 type node = Node.t

@@ -45,7 +45,15 @@
    widening, to a flow-insensitive fixpoint: its memory is the premem of the
    access analysis, and the procedures of the callee expression of a call
    node in it are the call edges (and, by the call graph, decide which
-   procedures are recursive, for strong updates). *)
+   procedures are recursive, for strong updates).
+
+   Frame locals: a local of a procedure whose address no command takes
+   ([IrProgram.is_addr_taken]), other than a formal, is accessed only by the
+   activation that owns it.  In a recursive procedure, such a local leaves
+   every call edge (SparseAnalysis.frame_locals_of), so the abstract value at
+   a point of the procedure describes only the activation executing there,
+   and an update of it is strong.  A formal stays on the call edge, which
+   binds it, and its updates in a recursive procedure stay weak. *)
 
 open Sparrow_cil
 open BasicDom
@@ -424,22 +432,15 @@ let literals program =
     end
   in
   List.iter
-    (fun n ->
-      let v = visitor n in
-      let exp e = ignore (visitCilExpr v e) and lval lv = ignore (visitCilLval v lv) in
-      match IrProgram.cmdof program n with
-      | IrCfg.Cmd.Cset (lv, e, _) | IrCfg.Cmd.Calloc (lv, e, _, _) ->
-          lval lv;
-          exp e
-      | IrCfg.Cmd.Cassume (e, _) | IrCfg.Cmd.Creturn (Some e, _) -> exp e
-      | IrCfg.Cmd.Cany (lv, _) -> lval lv
-      | IrCfg.Cmd.Ccall (lvo, f, args, _) ->
-          Option.iter lval lvo;
-          exp f;
-          List.iter exp args
-      | _ -> ())
+    (fun n -> IrCfg.Cmd.visit (visitor n) (IrProgram.cmdof program n))
     (IrProgram.nodesof program);
   List.sort_uniq compare !found
+
+(* whether the local [x] of [p] is a frame local: no command takes its
+   address, and it is not a formal *)
+let is_frame_local program p x =
+  (not (IrProgram.is_addr_taken p x program))
+  && not (IrProgram.is_formal p x program)
 
 let int_of_exp e =
   match getInteger (constFold true e) with
@@ -573,7 +574,9 @@ module Sem = struct
     | Some (l, []) -> (
         match Loc.root l with
         | Loc.GVar _ | Loc.Ret _ | Loc.Reach | Loc.Dump _ -> true
-        | Loc.LVar (p, _) -> not (IrProgram.is_rec p ctx.global)
+        | Loc.LVar (p, x) ->
+            (not (IrProgram.is_rec p ctx.global))
+            || is_frame_local ctx.global p x
         | Loc.Site _ | Loc.Lit _ -> false)
     | _ -> false
 
@@ -836,6 +839,23 @@ let () =
       | Loc.LVar (p, x) -> Some (p, x)
       | Loc.Ret p -> Some (p, "__return__")
       | _ -> None
+
+(* the frame locals of the recursive procedures *)
+let () =
+  Analysis.frame_locals_of :=
+    fun program ~defs_at:_ ~proc_local ->
+      List.fold_left
+        (fun acc pid ->
+          if not (IrProgram.is_rec pid program) then acc
+          else
+            Dom.PowA.filter
+              (fun l ->
+                match Loc.root l with
+                | Loc.LVar (p, x) -> p = pid && is_frame_local program p x
+                | _ -> false)
+              (proc_local pid)
+            |> Dom.PowA.union acc)
+        Dom.PowA.empty (IrProgram.pidsof program)
 
 (* ************* *
  * Pre-analysis  *
