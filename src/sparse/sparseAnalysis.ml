@@ -20,7 +20,7 @@ let l_clock = ref 0.0
 (* cost metrics captured per phase *)
 
 module type S = sig
-  type program
+  type global
 
   module Dom : InstrumentedMem.S
 
@@ -37,7 +37,7 @@ module type S = sig
        and type Dom.PowA.t = Dom.PowA.t
 
   val frame_locals_of :
-    (program ->
+    (global ->
     defs_at:(BasicDom.Node.t -> Dom.PowA.t) ->
     proc_local:(InterCfg.pid -> Dom.PowA.t) ->
     Dom.PowA.t)
@@ -45,14 +45,14 @@ module type S = sig
 
   val variable_of : (Dom.A.t -> (InterCfg.pid * string) option) ref
   val flow_sensitive : Dom.PowA.t -> Dom.PowA.t
-  val perform : Spec.t -> program -> program * Table.t * Table.t
+  val perform : Spec.t -> global -> global * Table.t * Table.t
 end
 
 module MakeWithAccess
     (P : Skeleton.S)
-    (Sem : AccessSem.S with type program = P.t) =
+    (Sem : AccessSem.S with type global = P.t) =
 struct
-  type program = P.t
+  type global = P.t
 
   module Dom = Sem.Dom
   module AccessAnalysis = AccessAnalysis.Make (P) (Sem)
@@ -69,7 +69,7 @@ struct
      locations that leave every call edge of a recursive procedure; none
      unless an analysis sets it. *)
   let frame_locals_of :
-      (program ->
+      (global ->
       defs_at:(BasicDom.Node.t -> PowLoc.t) ->
       proc_local:(InterCfg.pid -> PowLoc.t) ->
       PowLoc.t)
@@ -110,8 +110,8 @@ struct
       Spec.t ->
       DUGraph.t ->
       DUGraph.node ->
-      Worklist.t * (program * Table.t * Table.t) ->
-      Worklist.t * (program * Table.t * Table.t) =
+      Worklist.t * (global * Table.t * Table.t) ->
+      Worklist.t * (global * Table.t * Table.t) =
    fun spec dug idx (works, (global, inputof, outputof)) ->
     print_iteration ();
     let pred = DUGraph.pred idx dug in
@@ -157,8 +157,8 @@ struct
   let narrowing :
       Spec.t ->
       DUGraph.t ->
-      Worklist.t * (program * Table.t * Table.t) ->
-      Worklist.t * (program * Table.t * Table.t) =
+      Worklist.t * (global * Table.t * Table.t) ->
+      Worklist.t * (global * Table.t * Table.t) =
    fun spec dug (worklist, state) ->
     total_iterations := 0;
     ( worklist |> Worklist.push_init (DUGraph.nodesof dug)
@@ -247,7 +247,7 @@ struct
         in
         PowLoc.filter (fun l -> not (matches l)) locset
 
-  let initialize : Spec.t -> program -> DUGraph.t -> Access.t -> Table.t =
+  let initialize : Spec.t -> global -> DUGraph.t -> Access.t -> Table.t =
    fun spec global dug access ->
     Table.add (P.start global) (Sem.initial spec.Spec.locset) Table.empty
     |> cond (partial spec)
@@ -271,7 +271,7 @@ struct
       ("#flow-sensitive abstract locations  = "
       ^ string_of_int (PowLoc.cardinal spec.Spec.locset_fs))
 
-  let perform : Spec.t -> program -> program * Table.t * Table.t =
+  let perform : Spec.t -> global -> global * Table.t * Table.t =
    fun spec global ->
     print_spec spec;
     let access =
@@ -327,5 +327,5 @@ struct
     |> fun (_, (global, inputof, outputof)) -> (global, inputof, outputof)
 end
 
-module Make (P : Skeleton.S) (Sem : AbsSem.S with type program = P.t) =
+module Make (P : Skeleton.S) (Sem : AbsSem.S with type global = P.t) =
   MakeWithAccess (P) (AccessSem.Make (Sem))

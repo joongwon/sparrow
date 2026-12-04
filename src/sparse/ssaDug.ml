@@ -17,12 +17,12 @@ module type S = sig
   module PowLoc : PowDom.CPO
 
   type loc
-  type program
+  type global
 
   val make :
     frame_locals:PowLoc.t ->
     variable:(loc -> (InterCfg.pid * string) option) ->
-    program * Access.t * PowLoc.t ->
+    global * Access.t * PowLoc.t ->
     DUGraph.t
 end
 
@@ -46,7 +46,7 @@ struct
   module NodeSetMap = BatMap.Make (IntraNodeSet)
 
   type loc = Loc.t
-  type program = P.t
+  type global = P.t
   type pid = InterCfg.pid
 
   module Access = Access
@@ -74,7 +74,7 @@ struct
      procedure holds no proc-local of a procedure it does not reach, so the
      proc-locals of every non-recursive procedure are removed at once. *)
   let carried_info :
-      program -> Access.t -> frame_locals:PowLoc.t -> pid -> Access.Info.t =
+      global -> Access.t -> frame_locals:PowLoc.t -> pid -> Access.Info.t =
    fun global access ~frame_locals ->
     let nonrecursive_locals =
       lazy
@@ -105,7 +105,7 @@ struct
      computed once per procedure) and those the edges of a call in a given
      caller carry ([edges], computed once per caller and callee). *)
   type routing = {
-    global : program;
+    global : global;
     access : Access.t;
     locset : PowLoc.t;
     frame_locals : PowLoc.t;
@@ -118,7 +118,7 @@ struct
   }
 
   let routing :
-      program ->
+      global ->
       Access.t ->
       frame_locals:PowLoc.t ->
       variable:(Loc.t -> (pid * string) option) ->
@@ -568,7 +568,7 @@ struct
           dug (canonical_nodes dug))
       dug
 
-  let make ~frame_locals ~variable : program * Access.t * PowLoc.t -> DUGraph.t
+  let make ~frame_locals ~variable : global * Access.t * PowLoc.t -> DUGraph.t
       =
    fun (global, access, locset) ->
     let nodes = P.nodes global in

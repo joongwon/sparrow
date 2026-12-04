@@ -19,9 +19,9 @@ module type S = sig
 
   val accessof :
     ?locset:Dom.PowA.t ->
-    program ->
+    global ->
     BasicDom.Node.t ->
-    (BasicDom.Node.t -> Dom.t * program -> Dom.t * program) ->
+    (BasicDom.Node.t -> Dom.t * global -> Dom.t * global) ->
     Dom.t ->
     Access.info
 end
@@ -31,13 +31,13 @@ module Make (Sem : AbsSem.S) = struct
   module Access = Sem.Dom.Access
 
   let accessof ?(locset = Dom.PowA.empty) :
-      program ->
+      global ->
       Node.t ->
-      (Node.t -> Dom.t * program -> Dom.t * program) ->
+      (Node.t -> Dom.t * global -> Dom.t * global) ->
       Dom.t ->
       Dom.Access.info =
-   fun program node f mem ->
+   fun global node f mem ->
     Dom.init_access ();
-    let _ = f node (mem, program) in
+    let _ = f node (mem, global) in
     Dom.return_access ()
 end

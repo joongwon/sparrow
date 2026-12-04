@@ -8,6 +8,7 @@
 (* See the LICENSE file for details.                                   *)
 (*                                                                     *)
 (***********************************************************************)
+(** The specification of an analysis: its read-only context (AbsSem) *)
 module type S = sig
   module Dom : InstrumentedMem.S
 

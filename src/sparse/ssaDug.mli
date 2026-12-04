@@ -14,12 +14,12 @@ module type S = sig
   module PowLoc : PowDom.CPO
 
   type loc
-  type program
+  type global
 
   val make :
     frame_locals:PowLoc.t ->
     variable:(loc -> (InterCfg.pid * string) option) ->
-    program * Access.t * PowLoc.t ->
+    global * Access.t * PowLoc.t ->
     DUGraph.t
   (** The def-use graph of the whole program: the routing of the locations
       without a single definition through the def-use chains (the edges of a
@@ -41,4 +41,4 @@ module Make
      and type DUGraph.t = DUGraph.t
      and type PowLoc.t = DUGraph.PowLoc.t
      and type loc = DUGraph.Loc.t
-     and type program = P.t
+     and type global = P.t

@@ -12,7 +12,7 @@
 
 (** The sparse analysis of the programs of a skeleton *)
 module type S = sig
-  type program
+  type global
 
   module Dom : InstrumentedMem.S
 
@@ -29,7 +29,7 @@ module type S = sig
        and type Dom.PowA.t = Dom.PowA.t
 
   val frame_locals_of :
-    (program ->
+    (global ->
     defs_at:(BasicDom.Node.t -> Dom.PowA.t) ->
     proc_local:(InterCfg.pid -> Dom.PowA.t) ->
     Dom.PowA.t)
@@ -48,7 +48,7 @@ module type S = sig
       of no pattern of [-fi] (Options.fi): the flow-sensitive ones, for
       [Spec.locset_fs]. *)
 
-  val perform : Spec.t -> program -> program * Table.t * Table.t
+  val perform : Spec.t -> global -> global * Table.t * Table.t
   (** The analysis of a program; the locations of [Spec.locset] not in
       [Spec.locset_fs] are flow-insensitive: a node reads them from
       [Spec.premem]. *)
@@ -56,17 +56,17 @@ end
 
 module MakeWithAccess
     (P : Skeleton.S)
-    (Sem : AccessSem.S with type program = P.t) :
+    (Sem : AccessSem.S with type global = P.t) :
   S
-    with type program = P.t
+    with type global = P.t
      and type Dom.t = Sem.Dom.t
      and type Dom.A.t = Sem.Dom.A.t
      and type Dom.PowA.t = Sem.Dom.PowA.t
      and type Spec.t = Sem.Spec.t
 
-module Make (P : Skeleton.S) (Sem : AbsSem.S with type program = P.t) :
+module Make (P : Skeleton.S) (Sem : AbsSem.S with type global = P.t) :
   S
-    with type program = P.t
+    with type global = P.t
      and type Dom.t = Sem.Dom.t
      and type Dom.A.t = Sem.Dom.A.t
      and type Dom.PowA.t = Sem.Dom.PowA.t

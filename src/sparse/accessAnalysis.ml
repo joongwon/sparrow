@@ -15,7 +15,7 @@ open AbsSem
 open Access
 
 module type S = sig
-  type program
+  type global
 
   module Dom : InstrumentedMem.S
   module Loc : AbsDom.SET
@@ -23,16 +23,16 @@ module type S = sig
   module Access : Access.S with type Loc.t = Loc.t and type PowLoc.t = PowLoc.t
 
   val perform :
-    program ->
+    global ->
     Access.PowLoc.t ->
-    (BasicDom.Node.t -> Dom.t * program -> Dom.t * program) ->
+    (BasicDom.Node.t -> Dom.t * global -> Dom.t * global) ->
     Dom.t ->
     Access.t
 end
 
-module Make (P : Skeleton.S) (Sem : AccessSem.S with type program = P.t) =
+module Make (P : Skeleton.S) (Sem : AccessSem.S with type global = P.t) =
 struct
-  type program = P.t
+  type global = P.t
 
   module Access = Sem.Dom.Access
   module Loc = Sem.Dom.A
@@ -41,10 +41,10 @@ struct
   module LocMap = Access.LocMap
 
   let init_access :
-      program ->
+      global ->
       PowLoc.t ->
       Dom.t ->
-      (Node.t -> Dom.t * program -> Dom.t * program) ->
+      (Node.t -> Dom.t * global -> Dom.t * global) ->
       Access.t =
    fun global locset mem f ->
     let nodes = P.nodes global in
@@ -61,7 +61,7 @@ struct
     Access.fold add_access_node access access
 
   let init_access_proc_reach :
-      InterCfg.pid list -> program -> Access.t -> Access.t =
+      InterCfg.pid list -> global -> Access.t -> Access.t =
    fun pids global access ->
     list_fold
       (fun pid ->
@@ -78,7 +78,7 @@ struct
       pids access
 
   let init_access_proc_reach_wo_local :
-      InterCfg.pid list -> program -> Access.t -> Access.t =
+      InterCfg.pid list -> global -> Access.t -> Access.t =
    fun pids global access ->
     list_fold
       (fun pid ->
@@ -136,9 +136,9 @@ struct
       access access
 
   let perform :
-      program ->
+      global ->
       Access.PowLoc.t ->
-      (Node.t -> Dom.t * program -> Dom.t * program) ->
+      (Node.t -> Dom.t * global -> Dom.t * global) ->
       Dom.t ->
       Access.t =
    fun global locset sem mem ->

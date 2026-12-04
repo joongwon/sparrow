@@ -462,7 +462,7 @@ let int_of_exp e =
  * ********************** *)
 
 module Sem = struct
-  type program = IrProgram.t
+  type global = IrProgram.t
 
   module Dom = Dom
   module Spec = Spec

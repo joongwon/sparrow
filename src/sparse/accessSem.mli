@@ -17,16 +17,16 @@ module type S = sig
 
   val accessof :
     ?locset:Dom.PowA.t ->
-    program ->
+    global ->
     BasicDom.Node.t ->
-    (BasicDom.Node.t -> Dom.t * program -> Dom.t * program) ->
+    (BasicDom.Node.t -> Dom.t * global -> Dom.t * global) ->
     Dom.t ->
     Access.info
 end
 
 module Make (Sem : AbsSem.S) :
   S
-    with type program = Sem.program
+    with type global = Sem.global
      and type Dom.t = Sem.Dom.t
      and type Dom.A.t = Sem.Dom.A.t
      and type Dom.PowA.t = Sem.Dom.PowA.t
