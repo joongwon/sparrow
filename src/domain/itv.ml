@@ -14,8 +14,27 @@ open Vocab
  * Widening threshold *
  * ****************** *)
 
-(* The threshold set is the -widen_thresholds setting (Options). *)
-let threshold () = !Options.widen_thresholds
+(* The interval widening thresholds (default {0}): widening stops at the
+   nearest one before going to infinity, and narrowing undoes it. *)
+let widen_thresholds = ref (BatSet.singleton 0)
+let threshold () = !widen_thresholds
+
+let widen_thresholds_of_string s =
+  if String.trim s = "" then BatSet.empty
+  else
+    String.split_on_char ',' s
+    |> List.map (fun part ->
+        match int_of_string_opt (String.trim part) with
+        | Some n -> n
+        | None -> raise (Arg.Bad ("-widen_thresholds: not an integer: " ^ part)))
+    |> BatSet.of_list
+
+let opts =
+  [
+    ( "-widen_thresholds",
+      Arg.String (fun s -> widen_thresholds := widen_thresholds_of_string s),
+      "N1,N2,... Interval widening thresholds, \"\" for none (default: 0)" );
+  ]
 
 (* ************************ *
  * Integer = Z + {-oo, +oo} *
@@ -401,83 +420,29 @@ let l_shift (x : t) (y : t) : t =
       V (Int x, Int x)
   | _ -> unknown_binary x y
 
-let itv_of_type : Sparrow_cil.typ -> t = function
-  | Sparrow_cil.TInt (Sparrow_cil.IUChar, _) -> of_ints 0 255
-  | Sparrow_cil.TInt (Sparrow_cil.IUShort, _) -> of_ints 0 65535
-  | Sparrow_cil.TInt (Sparrow_cil.IUInt, _)
-  | Sparrow_cil.TInt (Sparrow_cil.ILong, _)
-  | Sparrow_cil.TInt (Sparrow_cil.IULongLong, _) ->
-      of_ints 0 4294967295
-  | Sparrow_cil.TInt (Sparrow_cil.IChar, _) -> of_ints (-128) 255
-  | Sparrow_cil.TInt (Sparrow_cil.IShort, _) -> of_ints (-32768) 32767
-  | Sparrow_cil.TInt (Sparrow_cil.IInt, _)
-  | Sparrow_cil.TInt (Sparrow_cil.IULong, _)
-  | Sparrow_cil.TInt (Sparrow_cil.ILongLong, _) ->
-      of_ints (-2147483648) 2147483648
-  | _ -> top
+(* the comparisons that prune an interval *)
+type cmp = Lt | Gt | Le | Ge | Eq | Ne
 
-let cast : Sparrow_cil.typ -> Sparrow_cil.typ -> t -> t =
- fun from_typ to_typ itv ->
-  if !Options.int_overflow then
-    begin match itv with
-    | Bot -> Bot
-    | _ ->
-        let from_size, to_size =
-          ( (try CilHelper.byteSizeOf from_typ |> of_int with _ -> top),
-            try CilHelper.byteSizeOf to_typ |> of_int with _ -> top )
-        in
-        if CilHelper.is_unsigned from_typ && CilHelper.is_unsigned to_typ then
-          if from_size <= to_size then itv
-          else if
-            Integer.le (upper_integer itv) (upper_integer (itv_of_type to_typ))
-          then itv
-          else top (* possibly overflow *)
-        else if
-          (not (CilHelper.is_unsigned from_typ)) && CilHelper.is_unsigned to_typ
-        then
-          if from_size <= to_size then absolute itv
-          else if
-            Integer.le (upper_integer itv) (upper_integer (itv_of_type to_typ))
-          then itv
-          else top (* possibly overflow *)
-        else if
-          CilHelper.is_unsigned from_typ && not (CilHelper.is_unsigned to_typ)
-        then
-          if from_size < to_size then itv
-          else if
-            Integer.le (upper_integer itv) (upper_integer (itv_of_type to_typ))
-          then itv
-          else top (* possibly overflow *)
-        else if from_size <= to_size then itv
-        else if
-          Integer.le (upper_integer itv) (upper_integer (itv_of_type to_typ))
-        then itv
-        else top (* possibly overflow *)
-    end
-  else
-    begin if CilHelper.is_unsigned to_typ then absolute itv else itv
-    end
-
-let prune : Sparrow_cil.binop -> t -> t -> t =
+let prune : cmp -> t -> t -> t =
  fun op x y ->
   if is_bot x || is_bot y then Bot
   else
     let pruned =
       match (op, x, y) with
-      | Sparrow_cil.Lt, V (a, b), V (c, d) ->
+      | Lt, V (a, b), V (c, d) ->
           V (a, Integer.min b (Integer.minus d (Int 1)))
-      | Sparrow_cil.Gt, V (a, b), V (c, d) ->
+      | Gt, V (a, b), V (c, d) ->
           V (Integer.max a (Integer.plus c (Int 1)), b)
-      | Sparrow_cil.Le, V (a, b), V (c, d) -> V (a, Integer.min b d)
-      | Sparrow_cil.Ge, V (a, b), V (c, d) -> V (Integer.max a c, b)
-      | Sparrow_cil.Eq, V (a, b), V (c, d) -> meet x y
-      | Sparrow_cil.Ne, V (a, b), V (c, d) when Integer.eq b c && Integer.eq c d
+      | Le, V (a, b), V (c, d) -> V (a, Integer.min b d)
+      | Ge, V (a, b), V (c, d) -> V (Integer.max a c, b)
+      | Eq, V (a, b), V (c, d) -> meet x y
+      | Ne, V (a, b), V (c, d) when Integer.eq b c && Integer.eq c d
         ->
           V (a, Integer.minus b (Int 1))
-      | Sparrow_cil.Ne, V (a, b), V (c, d) when Integer.eq a c && Integer.eq c d
+      | Ne, V (a, b), V (c, d) when Integer.eq a c && Integer.eq c d
         ->
           V (Integer.plus a (Int 1), b)
-      | Sparrow_cil.Ne, V _, V _ -> x
+      | Ne, V _, V _ -> x
       | _ -> invalid_arg "itv.ml:prune"
     in
     hashcons (normalize pruned)

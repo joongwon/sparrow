@@ -9,6 +9,12 @@
 (*                                                                     *)
 (***********************************************************************)
 (** Interval domain *)
+
+val widen_thresholds : int BatSet.t ref
+(** the interval widening thresholds (default [{0}]) *)
+
+val opts : (string * Arg.spec * string) list
+(** the options of the domain: [-widen_thresholds] *)
 module Integer : sig
   type t = Int of int | MInf | PInf
 
@@ -74,10 +80,10 @@ val l_or : t -> t -> t
 
 val l_shift : t -> t -> t
 
-(** {2 Casting} *)
-
-val cast : Sparrow_cil.typ -> Sparrow_cil.typ -> t -> t
-
 (** {2 Pruning} *)
 
-val prune : Sparrow_cil.binop -> t -> t -> t
+type cmp = Lt | Gt | Le | Ge | Eq | Ne
+
+val prune : cmp -> t -> t -> t
+(** [prune op x y]: the values of [x] that may stand in [op] to a value of
+    [y] *)

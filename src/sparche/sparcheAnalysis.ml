@@ -436,6 +436,16 @@ let literals program =
     (IrProgram.nodesof program);
   List.sort_uniq compare !found
 
+(* the comparison of the intervals for a CIL comparison *)
+let itv_cmp = function
+  | Lt -> Itv.Lt
+  | Gt -> Itv.Gt
+  | Le -> Itv.Le
+  | Ge -> Itv.Ge
+  | Eq -> Itv.Eq
+  | Ne -> Itv.Ne
+  | _ -> invalid_arg "itv_cmp"
+
 (* whether the local [x] of [p] is a frame local: no command takes its
    address, and it is not a formal *)
 let is_frame_local program p x =
@@ -633,7 +643,7 @@ module Sem = struct
   let assume ctx e mem =
     let v = eval ctx e mem in
     let may_true =
-      Val.may_ptr v || not (Itv.is_bot (Itv.prune Ne v.int Itv.zero))
+      Val.may_ptr v || not (Itv.is_bot (Itv.prune Itv.Ne v.int Itv.zero))
     in
     if not may_true then fail ctx mem
     else
@@ -664,7 +674,7 @@ module Sem = struct
               match Ptr.single p with
               | Some (l, []) when is_strong ctx p ->
                   let w = find l mem in
-                  let z = Itv.prune op w.int (eval ctx e' mem).int in
+                  let z = Itv.prune (itv_cmp op) w.int (eval ctx e' mem).int in
                   update ctx l { w with int = z } mem
               | _ -> mem)
           | _ -> mem)
@@ -798,7 +808,7 @@ module Sem = struct
     | IrCfg.Cmd.Cset (lv, e, _) ->
         store ctx (eval_lv ctx lv mem) (typeOfLval lv) (eval ctx e mem) mem
     | IrCfg.Cmd.Calloc (lv, count, _, _) ->
-        let m = Itv.prune Ge (eval ctx count mem).int Itv.one in
+        let m = Itv.prune Itv.Ge (eval ctx count mem).int Itv.one in
         let p =
           Ptr.singleton (Loc.Elem (Loc.Root (Loc.Site ctx.node))) [ m; Itv.zero ]
         in

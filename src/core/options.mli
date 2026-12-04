@@ -19,13 +19,6 @@ val fi : string list ref
 val narrow : bool ref
 val unsound_recursion : bool ref
 
-(** {2 Intervals} *)
-
-val widen_thresholds : int BatSet.t ref
-(** Interval widening thresholds (default [{0}]). *)
-
-val int_overflow : bool ref
-
 (** {2 Output} *)
 
 val nobar : bool ref

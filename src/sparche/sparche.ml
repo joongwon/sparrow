@@ -21,7 +21,7 @@ let opts =
       "FILE Save the analysis result for sparche-report here (default: \
        sparche.state)" );
   ]
-  @ Options.opts
+  @ Options.opts @ Itv.opts
 
 let analyze () =
   Sparrow_cil.initCIL ();
